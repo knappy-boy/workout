@@ -99,22 +99,43 @@ workouts share their own group. Missing IDs/timestamps are not invented.
 
 ## Gyms
 
-Gyms reads aggregate Greenwich and Greenwich Movement attendance over HTTPS.
-The chart module loads on demand. Opening the tab, returning to it, reconnecting
-or pressing the refresh icon requests a snapshot. The service can reuse recent
-readings. The displayed timestamp refers to the observation or last check.
+The Gyms tab displays attendance at Greenwich and Greenwich Movement for
+approved devices only. Workouts remain usable without pairing or an internet
+connection. When paired, opening the tab, returning to it, reconnecting or
+pressing refresh requests a snapshot. Check the observation or last-check
+time to see how recent the count is.
 
-No membership details are entered in LiftLog. The browser sends no credentials
-and the endpoint is separate from workout storage. Do not put service keys or
-member credentials in this repository. Neither the offline shell nor the
-workout export stores attendance. An outage should leave workouts usable.
+### Approve a device
+
+1. The owner opens Account → Devices on the private attendance Site, labels
+   the intended device and selects Create Code.
+2. Share the code privately. It can be redeemed once within 10 minutes.
+3. In the browser or Home Screen app you actually use, open Gyms, paste the
+   code and tap Approve Device. Never enter a membership PIN into LiftLog.
+4. Repeat for each separate browser profile. An approval lasts up to 180 days.
+   Safari and the iPhone Home Screen app can have separate storage.
+
+Use Remove Device Access to unpair without affecting workouts. The owner can
+also revoke a lost device from Account → Devices. If unpairing during an
+outage, revoke the device on the owner Site too. Revocation blocks subsequent
+reads. An already displayed reading can remain visible until the next check.
+
+### Privacy and chart behaviour
+
+The gateway verifies the one-time code and issues a revocable bearer token.
+Only this attendance credential and its expiry are saved in a separate
+browser storage entry. A browser that disallows persistent storage may need
+a new code on the next visit. Treat the browser profile as trusted. Scripts
+running on the same Pages origin can access its storage. Keep other projects
+on that origin trusted too. Codes, tokens, secrets and real counts do not
+belong in source control, URLs, workout backups, CSV files or offline caches.
 
 The chart uses London time. The solid line shows recorded hourly observations
 and the dashed line shows available predictions. Missing samples create gaps.
-Drag to inspect or use the arrow keys, Home, End and Escape. The data table is
-available to screen readers. Day and Week can be changed independently of the gym.
+Drag to inspect or use the arrow keys, Home, End and Escape. A data table is
+available to screen readers.
 
-Before deploying, verify that the separate aggregate service is enabled and
-answers anonymous requests from the production Pages origin for both gyms.
-Recheck offline workouts after installing the new version. No collector jobs or
-service configuration are deployed by these client files.
+Before releasing, verify the protected gateway from the Pages origin. An
+unapproved request must return 401 and a paired browser must be able to read
+both gyms. Test single use, expiry and revocation. These client files do not
+enable collection schedules or change Site access.

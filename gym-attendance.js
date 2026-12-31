@@ -6,7 +6,43 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
   const ZONE = 'Europe/London', MINUTE = 60000;
-  const ENDPOINT = 'https://liftlog-attendance-api.biltong.chatgpt.site/public/attendance';
+  const GATEWAY = 'https://liftlog-attendance-api.biltong.chatgpt.site';
+  const requestOptions = Object.freeze({
+    credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer'
+  });
+  const validToken = token => typeof token === 'string' && /^llat_[A-Za-z0-9_-]{43}$/.test(token);
+  function approvedDevice(value, now = Date.now()) {
+    if (!validToken(value?.token) || !Number.isFinite(instant(value.expiresAt)) || instant(value.expiresAt) <= now) return null;
+    return {token: value.token, expiresAt: value.expiresAt};
+  }
+  async function deviceRequest(fetchImpl, path, headers, body) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const result = await fetchImpl(GATEWAY + path, {
+        ...requestOptions, method: 'POST', signal: controller.signal,
+        headers: {Accept: 'application/json', ...headers}, body
+      });
+      if (!result.ok) throw Object.assign(new Error('Device request failed'), {status: result.status});
+      return await result.json();
+    } finally { clearTimeout(timer); }
+  }
+  async function pairDevice(code, fetchImpl = fetch) {
+    if (typeof code !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(code)) {
+      throw Object.assign(new Error('Invalid code format'), {status: 400});
+    }
+    const result = await deviceRequest(fetchImpl, '/api/pair', {'Content-Type':'application/json'}, JSON.stringify({code}));
+    const device = approvedDevice(result);
+    if (!device) throw new Error('Invalid approval response');
+    return device;
+  }
+  async function unpairDevice(token, fetchImpl = fetch) {
+    if (!validToken(token)) return false;
+    try {
+      const result = await deviceRequest(fetchImpl, '/api/unpair', {Authorization: 'Bearer ' + token});
+      return result?.unpaired === true;
+    } catch (error) { return error.status === 401; }
+  }
   const GYMS = Object.freeze({greenwich: 'Greenwich', movement: 'Greenwich Movement'});
   const londonFormatter = new Intl.DateTimeFormat('en-GB', {
     timeZone: ZONE, year: 'numeric', month: '2-digit', day: '2-digit',
@@ -132,13 +168,13 @@
   function requestURL(query, force = false) {
     if (!Object.hasOwn(GYMS, query.gym) || !['day','week'].includes(query.view)) throw new Error('Invalid attendance query');
     parseDay(query.date);
-    const url = new URL(ENDPOINT);
+    const url = new URL(GATEWAY + '/attendance');
     url.searchParams.set('gym', query.gym); url.searchParams.set('view', query.view); url.searchParams.set('date', query.date);
     if (force) url.searchParams.set('refresh', '1');
     return url.toString();
   }
   function abortError() { const error = new Error('Attendance request cancelled'); error.name = 'AbortError'; return error; }
-  function createRequestManager({fetchImpl, timeoutMs = 12000}) {
+  function createRequestManager({fetchImpl, token, timeoutMs = 12000}) {
     let pending = null;
     function cancel() {
       if (!pending) return;
@@ -146,6 +182,7 @@
       task.controller?.abort(); task.reject(abortError()); clearTimeout(task.timer);
     }
     function request(query, force = false) {
+      if (!validToken(token)) return Promise.reject(Object.assign(new Error('Device approval required'), {status: 401}));
       const key = `${query.gym}/${query.view}/${query.date}`;
       if (pending?.key === key) return pending.promise;
       cancel();
@@ -156,10 +193,9 @@
         const error = new Error('Attendance request timed out'); error.name = 'TimeoutError';
         task.reject(error); task.controller?.abort();
       }, timeoutMs);
-      const headers = {Accept: 'application/json'};
+      const headers = {Accept: 'application/json', Authorization: 'Bearer ' + token};
       task.promise = Promise.race([stopped, Promise.resolve().then(() => fetchImpl(requestURL(query, force), {
-        method: 'GET', headers, signal: task.controller?.signal, cache: 'no-store',
-        credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer'
+        ...requestOptions, method: 'GET', headers, signal: task.controller?.signal
       })).then(response => {
         if (!response.ok) { const error = new Error('Attendance is unavailable'); error.status = response.status; throw error; }
         return response.json();
@@ -172,12 +208,12 @@
   }
 
   let instanceSequence = 0;
-  function create({root, fetchImpl, now = () => Date.now()} = {}) {
+  function create({root, token, onUnauthorized, fetchImpl, now = () => Date.now()} = {}) {
     if (!root?.ownerDocument) throw new Error('Attendance requires a root element');
     const doc = root.ownerDocument, win = doc.defaultView || globalThis;
     const getNow = () => { const value = now(); return value instanceof Date ? value.getTime() : Number(value); };
     const fetcher = fetchImpl || win.fetch?.bind(win);
-    const requests = createRequestManager({fetchImpl: fetcher});
+    const requests = createRequestManager({fetchImpl: fetcher, token});
     const prefix = `attendance-${++instanceSequence}`;
     const state = {gym: 'greenwich', view: 'day', date: dayKey(getNow()), today: dayKey(getNow()), data: null, loading: false, error: '', active: false,
       destroyed: false, version: 0, selected: null, gesture: null, frame: null, plot: null};
@@ -226,6 +262,7 @@
         canvas.setAttribute('aria-valuenow', String(Math.round((selected.bucket - state.data.period.start) / step)));
         if (announce) status.textContent = label;
       } else {
+        readout.textContent = '';
         const p = state.data?.period;
         canvas.setAttribute('aria-valuenow', String(p ? clamp(Math.round((getNow() - p.start) / (p.bucketMinutes * MINUTE)), 0, Math.ceil((p.end - p.start) / (p.bucketMinutes * MINUTE)) - 1) : 0));
         canvas.setAttribute('aria-valuetext', 'No time selected. Use arrow keys to inspect attendance.');
@@ -383,7 +420,13 @@
         if (state.selected !== null && (state.selected < data.period.start || state.selected >= data.period.end)) state.selected = null;
       } catch (error) {
         if (state.destroyed || !state.active || version !== state.version || error.name === 'AbortError') return;
+        if (error.status === 401) {
+          state.data = null; state.selected = null;
+          onUnauthorized();
+          return;
+        }
         if (win.navigator?.onLine === false) state.error = 'You’re offline. Attendance needs an internet connection.';
+        else if (error.status === 409) state.error = 'The account owner needs to reconnect PureGym.';
         else if (error.status === 429) state.error = 'Too many refreshes. Try again in a minute.';
         else if (error.name === 'TimeoutError') state.error = 'Attendance took too long to load. Try refreshing.';
         else state.error = 'Attendance is unavailable. Try refreshing.';
@@ -471,6 +514,10 @@
       leave() {
         win.clearTimeout(ageTimer);
         state.active = false; state.version++; state.loading = false; requests.cancel(); clearGesture();
+        // Do not show the last device's readings while access is being rechecked.
+        state.data = null; state.selected = null; state.error = '';
+        canvas.width = 0;
+        render();
         if (state.frame !== null) { cancelFrame(state.frame); state.frame = null; }
       },
       offline() {
@@ -489,6 +536,6 @@
       }
     };
   }
-  return Object.freeze({create, dayKey, addDays, monday, londonMidnight, periodFor, periodLabel, formatTime,
+  return Object.freeze({create, approvedDevice, pairDevice, unpairDevice, dayKey, addDays, monday, londonMidnight, periodFor, periodLabel, formatTime,
     normalizeResponse, normalizeSeries, seriesSegments, inspectionAt, inspectionLabel, requestURL, createRequestManager});
 });

@@ -284,7 +284,18 @@
     <section id="tab-gyms" class="panel" aria-label="Gym attendance">
       <p id="attendanceMessage" class="small" role="status">Loading gym attendance…</p>
       <button id="retryAttendance" class="btn-white" type="button" hidden>RETRY</button>
+      <form id="pairAttendanceForm" class="neo-card bg-white" autocomplete="off" hidden>
+        <h2>GYM ACCESS</h2>
+        <p>Check how busy Greenwich and Greenwich Movement are. Ask the owner for a one-time code to approve this device.</p>
+        <label for="attendanceCode">Approval code</label>
+        <input id="attendanceCode" class="neo-input full" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" aria-describedby="pairHelp pairStatus" placeholder="Paste your code" required>
+        <p class="small muted" id="pairHelp">Codes expire in 10 minutes. Never enter your PureGym PIN here.</p>
+        <button type="submit" id="pairAttendance" class="btn-red full">APPROVE DEVICE</button>
+        <p class="small muted">Access lasts 180 days in this browser or installed app.</p>
+      </form>
+      <p id="pairStatus" class="small" role="status" aria-live="polite"></p>
       <div id="attendanceRoot"></div>
+      <button id="forgetAttendance" class="btn-white full" type="button" hidden>REMOVE DEVICE ACCESS</button>
     </section>
 
     <section id="tab-settings" class="panel">

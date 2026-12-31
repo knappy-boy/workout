@@ -59,3 +59,11 @@
 #tab-gyms .ga-plot {box-sizing:content-box; padding-top:50px}
 #tab-gyms .ga-readout {top:0; left:0; right:0; max-width:none; text-align:center; line-height:16px; padding:7px 6px}
 #tab-gyms .ga-plot:has(.ga-readout[hidden]):has(.ga-empty[hidden])::before {content:"Drag across the chart to inspect an hour";position:absolute;top:10px;left:0;right:0;text-align:center;color:var(--ga-muted);font-size:12px}
+
+#pairAttendanceForm {display:grid; gap:14px; min-width:0}
+#pairAttendanceForm p, #pairStatus {margin:0; line-height:1.5}
+#pairAttendanceForm label {font-weight:800; margin-top:4px}
+#attendanceCode {font-size:16px; min-width:0; -webkit-text-security:disc}
+#pairAttendanceForm button, #forgetAttendance {min-height:46px}
+#pairStatus:not(:empty) {margin:12px 0; font-weight:700}
+#forgetAttendance {margin:12px 0 24px; font-size:13px}

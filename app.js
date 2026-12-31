@@ -138,6 +138,7 @@ async function flushSaves() {
 }
 function hasOpenEditor() {
   return Boolean(document.querySelector(".overlay:not(.hidden), dialog[open]")) ||
+    Boolean(document.querySelector("#pairAttendanceForm[aria-busy=true]")) ||
     Boolean(document.activeElement && document.activeElement.matches("input, textarea, select") && document.activeElement.value);
 }
 function canUpdate() { return STORE_READY && !STORAGE_ERROR && !PENDING_SAVES && !ACTIVE_SESSION && !FINISHING && !STARTING && !COMMITTING && !hasOpenEditor(); }

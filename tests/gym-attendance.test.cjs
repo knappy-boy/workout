@@ -1,6 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const gym = require('../gym-attendance.js');
+const gateway = 'https://liftlog-attendance-api.biltong.chatgpt.site';
+const token = 'llat_' + 'x'.repeat(43);
 const hour = 3600000;
 const query = {gym: 'greenwich', view: 'day', date: '2026-12-16'};
 const {start, end} = gym.periodFor(query.view, query.date);
@@ -29,7 +31,8 @@ test('London day and week boundaries follow both clock changes', () => {
 test('only the two named gyms and valid dates can become request parameters', () => {
   const url = new URL(gym.requestURL({...query, gym:'movement', url: 'https://example.invalid', token:'ignored'}, true));
   assert.equal(url.protocol, 'https:');
-  assert.equal(url.pathname, '/public/attendance');
+  assert.equal(url.origin, gateway);
+  assert.equal(url.pathname, '/attendance');
   assert.deepEqual(Object.fromEntries(url.searchParams), {...query, gym:'movement', refresh:'1'});
   for (const invalid of [{gym:'constructor'}, {gym:'other'}, {date:'2026-02-29'}, {view:'month'}]) {
     assert.throws(() => gym.requestURL({...query, ...invalid}));
@@ -68,13 +71,13 @@ test('missing data, invalid numbers and out-of-period timestamps never become at
   assert.equal(gym.inspectionAt(data, start+4*hour, start+3*hour).kind,'gap');
 });
 
-test('simultaneous taps share one anonymous read and omit cookies, referrer and credentials', async () => {
+test('simultaneous taps share one approved read with no cookies, redirects or referrer', async () => {
   let calls = 0;
-  const manager = gym.createRequestManager({fetchImpl: async (url, options) => {
+  const manager = gym.createRequestManager({token, fetchImpl: async (url, options) => {
     calls++;
     assert.equal(url, gym.requestURL(query,true));
     assert.equal(options.method,'GET');
-    assert.deepEqual(options.headers,{Accept:'application/json'});
+    assert.deepEqual(options.headers,{Accept:'application/json',Authorization:'Bearer ' + token});
     assert.equal(options.credentials,'omit');
     assert.equal(options.redirect,'error');
     assert.equal(options.referrerPolicy,'no-referrer');
@@ -89,7 +92,7 @@ test('simultaneous taps share one anonymous read and omit cookies, referrer and 
 
 test('switching gyms cancels a delayed read, and timeout or HTTP error allows retry', async () => {
   let attempt = 0;
-  const manager = gym.createRequestManager({timeoutMs:20, fetchImpl:async () => {
+  const manager = gym.createRequestManager({token, timeoutMs:20, fetchImpl:async () => {
     if (++attempt < 3) return new Promise(()=>{});
     if (attempt === 3) return {ok:false,status:429};
     return {ok:true,json:async()=>raw};
@@ -100,4 +103,66 @@ test('switching gyms cancels a delayed read, and timeout or HTTP error allows re
   await assert.rejects(fresh,{name:'TimeoutError'});
   await assert.rejects(manager.request(query),{status:429});
   assert.equal((await manager.request(query)).current.people,0);
+});
+
+test('each attendance request requires device approval before any network call', async () => {
+  let sent = false;
+  for (const missing of [undefined, '', 'x'.repeat(43), token + 'x', 'Bearer ' + token]) {
+    const manager = gym.createRequestManager({token: missing, fetchImpl: () => { sent = true; }});
+    await assert.rejects(manager.request(query), {status: 401});
+  }
+  assert.equal(sent, false);
+});
+
+test('pairing posts only the one-time code to the fixed host and keeps only the new device credential', async () => {
+  const code = '_'.repeat(43);
+  const expiresAt = iso(Date.now() + hour);
+  const device = await gym.pairDevice(code, async (url, options) => {
+    assert.equal(url, gateway + '/api/pair');
+    assert.equal(options.method, 'POST');
+    assert.deepEqual(JSON.parse(options.body), {code});
+    assert.deepEqual(options.headers, {Accept:'application/json', 'Content-Type':'application/json'});
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.referrerPolicy, 'no-referrer');
+    assert.equal(options.cache, 'no-store');
+    return {ok:true, json:async()=>({token, expiresAt, code, deviceId:'test-only'})};
+  });
+  assert.deepEqual(device, {token, expiresAt});
+});
+
+test('invalid input including PINs never leaves LiftLog', async () => {
+  let sent = false;
+  for (const code of ['12345678','',null, 'a'.repeat(42), 'a'.repeat(44), 'a'.repeat(42)+'+']) {
+    await assert.rejects(gym.pairDevice(code, async () => { sent = true; }), {status:400});
+  }
+  assert.equal(sent, false);
+});
+
+test('reject expired or malformed approvals and never reflect server messages', async () => {
+  const now = Date.now();
+  const code = 'c'.repeat(43);
+  for (const record of [null, {token,expiresAt:iso(now)}, {token,expiresAt:'tomorrow'},
+    {token:code,expiresAt:iso(now+hour)}, {token:null,expiresAt:iso(now+hour)}]) {
+    assert.equal(gym.approvedDevice(record, now), null);
+    await assert.rejects(gym.pairDevice(code, async () => ({ok:true, json:async()=>record})), /Invalid approval response/);
+  }
+  const mock = async () => ({ok:false,status:401,json:async()=>{throw Error('unexpected body read');}});
+  await assert.rejects(gym.pairDevice(code,mock), {status:401,message:'Device request failed'});
+  await assert.rejects(gym.createRequestManager({token,fetchImpl:mock}).request(query), {status:401});
+});
+
+test('self-revocation sends a bearer token only to the protected endpoint and reports unconfirmed failures', async () => {
+  assert.equal(await gym.unpairDevice(token,async (url, opts)=>{
+    assert.equal(url,gateway+'/api/unpair');
+    assert.equal(opts.method,'POST');
+    assert.equal(opts.body,undefined);
+    assert.equal(opts.headers.Authorization, 'Bearer '+token);
+    assert.equal(opts.credentials,'omit');
+    assert.equal(opts.redirect,'error');
+    return {ok:true,json:async()=>({unpaired:true})};
+  }),true);
+  assert.equal(await gym.unpairDevice(token,async()=>({ok:false,status:401})),true);
+  assert.equal(await gym.unpairDevice(token,async()=>({ok:false,status:503})),false);
+  assert.equal(await gym.unpairDevice(token,async()=>{throw Error('offline');}),false);
 });
