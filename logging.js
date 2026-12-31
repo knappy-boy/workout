@@ -24,7 +24,15 @@
 
   function rowsForCopy(exercise, sets, unit) {
     return rowsFromSets(exercise, sets, unit).map(row => {
-      if (exercise.type === 'cardio') return { a: row.a, b: row.b };
+      // Preserve missing inputs when creating a new set, even though the
+      // legacy set editor represents some of those fields with a zero.
+      if (exercise.type === 'cardio') return {
+        a: number(row.originalSet.time) === null ? '' : row.a,
+        b: number(row.originalSet.dist) === null ? '' : row.b
+      };
+      if (row.loadType !== 'bodyweight' && number(row.originalSet.w) === null) {
+        return { a: '', b: '', loadType: row.loadType };
+      }
       // A new workout keeps the previous load and row count, not its completed
       // reps, notes or bodyweight snapshot. Exact kg survives display rounding.
       return { a: row.a, b: '', loadType: row.loadType,
@@ -182,19 +190,22 @@
     });
   }
 
-  function sameRoutine(session, context) {
-    if (!context) return false;
-    if (context.templateId) return session.templateId === context.templateId;
-    if (context.templateName) return !session.templateId && session.templateName === context.templateName;
-    return !session.templateId && !session.templateName;
+  function routineKey(session) {
+    if (session.templateId) return 'id:' + session.templateId;
+    const name = session.templateName?.trim() || '';
+    return !name || name.toLowerCase() === 'freestyle' ? 'freestyle' : 'name:' + name;
   }
 
-  function findLast(exId, exercise, sessions, context = null) {
-    const candidates = (sessions || []).filter(session => session.id !== context?.id)
+  function sameRoutine(session, context) {
+    return !!context && routineKey(session) === routineKey(context);
+  }
+
+  function findLast(exId, exercise, sessions, context = null, now = Date.now()) {
+    const candidates = (sessions || []).filter(session => completedSession(session, context, now))
       .map(session => ({ session, sets: actualSets(exercise, session.entries?.[exId]).filter(set => exercise.type === 'cardio'
         || Load.resolveSetMode(set, exercise) === Load.resolveMode(exercise)) }))
       .filter(item => item.sets.length)
-      .sort((a, b) => (Date.parse(b.session.start) || 0) - (Date.parse(a.session.start) || 0));
+      .sort((a, b) => Dates.asDate(b.session.start) - Dates.asDate(a.session.start));
     const match = context && candidates.find(item => sameRoutine(item.session, context));
     const selected = match || candidates[0];
     if (!selected) return null;
@@ -224,11 +235,11 @@
         const reps = number(set.r); return reps !== null && Number.isInteger(reps) && reps > 0;
       });
       if (!sets.length) continue;
-      const key = session.templateId ? `id:${session.templateId}` : session.templateName ? `name:${session.templateName}` : 'freestyle';
+      const key = routineKey(session);
       const previous = groups.get(key);
       if (previous && Dates.asDate(previous.date).getTime() >= start) continue;
       groups.set(key, {key, session, sets, date: session.start, sameRoutine: sameRoutine(session, context),
-        routine: session.templateName || templates[session.templateId]?.name || (session.templateId ? 'Unnamed routine' : 'Freestyle')});
+        routine: key === 'freestyle' ? 'Freestyle' : session.templateName?.trim() || templates[session.templateId]?.name || 'Unnamed routine'});
     }
     return [...groups.values()].sort((a, b) => Dates.asDate(b.date).getTime() - Dates.asDate(a.date).getTime());
   }

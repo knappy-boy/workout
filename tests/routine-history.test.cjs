@@ -31,3 +31,51 @@ test('cardio omits missing metrics without inventing zero and preserves explicit
 test('completed history filters empty reps but keeps readable unknown raw loads',()=>{
  const result=history([session('unknown','20',{entries:{pullup:[{w:'unknown',r:8,loadType:'external'},{w:10,r:''},{w:10,r:0}]}})]);assert.equal(result[0].sets.length,1);
 });
+
+test('the previous-set card and history agree on completed workouts, including local date-only records', () => {
+  const exercise = {...ex, loadType: 'assisted'};
+  const context = {id: 'active'};
+  const records = [
+    session('active','22'),
+    session('future','21',{start:'2099-01-01',end:null}),
+    session('open','20',{end:'2027-01-01T10:00:00Z'}),
+    session('backwards','19',{end:'2026-12-17T10:00:00Z'}),
+    session('bad','18',{end:'bad'}),
+    session('legacy','10',{start:'2026-06-10',end:null}),
+    session('newer','10',{start:new Date(2026,5,10,0,30).toISOString(),end:null}),
+    session('older','09',{start:new Date(2026,5,9,23,30).toISOString(),end:null})
+  ];
+  assert.equal(log.findLast('pullup',exercise,records,context,now).session.id, 'newer');
+  assert.equal(history(records,context)[0].session.id, 'newer');
+  assert.equal(log.findLast('pullup',exercise,records.slice(0,5),context,now), null);
+});
+
+test('legacy Freestyle names and unlabelled sets share one routine but a named ID stays independent', () => {
+  const records = [
+    session('plain','10'),
+    session('named','11',{templateName:' Freestyle '}),
+    session('lower','12',{templateName:'freestyle'}),
+    session('custom','13',{templateId:'special',templateName:'Freestyle'})
+  ];
+  const last = log.findLast('pullup',{...ex,loadType:'assisted'},records,{id:'active'},now);
+  assert.equal(last.session.id, 'lower');
+  assert.equal(last.sameRoutine, true);
+  assert.deepEqual(history(records).map(item => [item.key,item.session.id,item.sameRoutine]), [
+    ['id:special','custom',false], ['freestyle','lower',true]
+  ]);
+});
+
+test('Copy Last leaves unknown loads unfilled without losing genuine zeros, modes or row count', () => {
+  for (const loadType of ['external','assisted','weighted']) {
+    const exercise = {...ex,loadType};
+    const sets = [{r:8}, {w:null,r:8}, {w:'',r:8}, {w:0,r:8}, {w:'25.01',r:8}].map(set => ({...set,loadType}));
+    const rows = log.rowsForCopy(exercise,sets,'lbs');
+    assert.deepEqual(rows.map(row => row.a), ['', '', '', '0', '55.1']);
+    assert.ok(rows.every(row => row.loadType === loadType && row.b === ''));
+    const first = {...rows[0],b:'6'};
+    assert.ok(log.parseRows(exercise,[first],'lbs').error);
+    assert.equal(log.parseRows(exercise,[{...first,a:'22.0462'}],'lbs').entries[0].w, '10');
+  }
+  const cardio = log.rowsForCopy({type:'cardio'},[{time:30,dist:null},{time:0,dist:5}], 'kg');
+  assert.deepEqual(cardio, [{a:'30',b:''},{a:'0',b:'5'}]);
+});
