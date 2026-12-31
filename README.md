@@ -96,3 +96,25 @@ Routine means use only measured intervals, averaging raw durations before roundi
 to at most two decimal places. Zero duration is included. Stable routine IDs group
 renames together. Legacy name-only workouts stay separate and unlabelled/Freestyle
 workouts share their own group. Missing IDs/timestamps are not invented.
+
+## Gyms
+
+Gyms reads aggregate Greenwich and Greenwich Movement attendance over HTTPS.
+The chart module loads on demand. Opening the tab, returning to it, reconnecting
+or pressing the refresh icon requests a snapshot. The service can reuse recent
+readings. The displayed timestamp refers to the observation or last check.
+
+No membership details are entered in LiftLog. The browser sends no credentials
+and the endpoint is separate from workout storage. Do not put service keys or
+member credentials in this repository. Neither the offline shell nor the
+workout export stores attendance. An outage should leave workouts usable.
+
+The chart uses London time. The solid line shows recorded hourly observations
+and the dashed line shows available predictions. Missing samples create gaps.
+Drag to inspect or use the arrow keys, Home, End and Escape. The data table is
+available to screen readers. Day and Week can be changed independently of the gym.
+
+Before deploying, verify that the separate aggregate service is enabled and
+answers anonymous requests from the production Pages origin for both gyms.
+Recheck offline workouts after installing the new version. No collector jobs or
+service configuration are deployed by these client files.

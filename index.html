@@ -23,6 +23,7 @@
   <link rel="stylesheet" href="sliding-controls.css">
   <link rel="stylesheet" href="purple-themes.css">
   <link rel="stylesheet" href="approved-ui.css">
+  <link rel="stylesheet" href="gym-attendance.css">
 </head>
 <body class="theme-light">
   <div class="save-strip"><span id="saveStatus" role="status" aria-live="polite">Opening your saved data…</span><span id="updateStatus" role="status" hidden></span></div>
@@ -52,6 +53,7 @@
       <button class="tab" data-tab="exercises">LIBRARY</button>
       <button class="tab" data-tab="history">HISTORY</button>
       <button class="tab" data-tab="stats">STATS</button>
+      <button class="tab" data-tab="gyms">GYMS</button>
       <button class="tab" data-tab="settings">SETTINGS</button>
     </div>
   </nav>
@@ -279,6 +281,12 @@
 
     </section>
 
+    <section id="tab-gyms" class="panel" aria-label="Gym attendance">
+      <p id="attendanceMessage" class="small" role="status">Loading gym attendance…</p>
+      <button id="retryAttendance" class="btn-white" type="button" hidden>RETRY</button>
+      <div id="attendanceRoot"></div>
+    </section>
+
     <section id="tab-settings" class="panel">
       <div class="neo-card bg-white">
         <h2>PREFERENCES</h2>
@@ -482,6 +490,7 @@
   <script src="workout-motion.js"></script>
   <script src="tap-feedback.js"></script>
   <script src="app.js"></script>
+  <script src="gyms.js"></script>
   <script src="sliding-controls.js"></script>
 </body>
 </html>

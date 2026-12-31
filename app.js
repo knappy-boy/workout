@@ -3990,7 +3990,7 @@ async function initializeApp({discardPending = false} = {}) {
     try {
       const returnTab = sessionStorage.getItem("liftlog_update_tab");
       sessionStorage.removeItem("liftlog_update_tab");
-      if (["dashboard", "workout", "exercises", "history", "stats", "settings"].includes(returnTab)) initialTab = returnTab;
+      if (["dashboard", "workout", "exercises", "history", "stats", "gyms", "settings"].includes(returnTab)) initialTab = returnTab;
     } catch (_) {}
     $(`.tab[data-tab='${initialTab}']`).click();
     updateOfflineStatus();
