@@ -29,6 +29,7 @@ jobs:
         shell: bash
         run: |
           python3 - <<'PY'
+          import base64
           import json
           import os
           import re
@@ -91,6 +92,43 @@ jobs:
               except Exception:
                   raise SafeFailure(stage + ' failed: transport error') from None
 
+          def identity_hint(token):
+              # Diagnostic checks only. The Site authenticates the signature and claims.
+              # Print only fixed labels. Never emit token contents or values from claims.
+              def parse(part):
+                  return json.loads(base64.urlsafe_b64decode(part + '=' * (-len(part) % 4)))
+              header, body, _ = token.split('.')
+              header, body = parse(header), parse(body)
+              repo = 'knappy-boy/workout'
+              ref = 'refs/heads/main'
+              workflow = repo + '/.github/workflows/collect-attendance.yml@' + ref
+              expected = {
+                  'iss': 'https://token.actions.githubusercontent.com',
+                  'aud': AUDIENCE, 'repository': repo, 'ref': ref,
+                  'repository_id': '1126920447', 'repository_owner_id': '252649727',
+                  'event_name': os.environ['GITHUB_EVENT_NAME'],
+                  'runner_environment': 'github-hosted', 'workflow_ref': workflow,
+              }
+              issues = [key for key, value in expected.items() if body.get(key) != value]
+              if header.get('alg') != 'RS256' or header.keys() - {'alg','kid','typ','x5t','x5t#S256'}:
+                  issues.append('header')
+              if body.get('sub') not in {
+                  'repo:knappy-boy/workout:ref:refs/heads/main',
+                  'repo:knappy-boy@252649727/workout@1126920447:ref:refs/heads/main',
+              }:
+                  issues.append('subject')
+              if 'job_workflow_ref' in body or 'job_workflow_sha' in body:
+                  same = (body.get('job_workflow_ref') == workflow
+                          and body.get('job_workflow_sha') == body.get('workflow_sha') == os.environ['GITHUB_SHA'])
+                  issues.append('direct-job-metadata' if same else 'different-job-metadata')
+              if body.get('head_ref') or body.get('base_ref'):
+                  issues.append('pull-request-ref')
+              if not re.fullmatch('[a-zA-Z0-9_-]{8,200}', str(body.get('jti', ''))):
+                  issues.append('identifier')
+              if not 0 < body['exp'] - body['iat'] <= 600:
+                  issues.append('lifetime')
+              return ', '.join(issues) or 'no local claim mismatch'
+
           def main():
               request_url = os.environ.get('ACTIONS_ID_TOKEN_REQUEST_URL', '')
               request_credential = os.environ.get('ACTIONS_ID_TOKEN_REQUEST_TOKEN', '')
@@ -122,7 +160,15 @@ jobs:
                   'Content-Type': 'application/json',
                   'Accept': 'application/json',
               }, method='POST')
-              result_body = read(collect_request, 55, 256, 'Collection')
+              try:
+                  result_body = read(collect_request, 55, 256, 'Collection')
+              except SafeFailure as error:
+                  if 'job identity declined' in error.public_message:
+                      try:
+                          print('Identity diagnostics: ' + identity_hint(token), file=sys.stderr)
+                      except Exception:
+                          print('Identity diagnostics unavailable.', file=sys.stderr)
+                  raise
               try:
                   result = json.loads(result_body)
                   valid = isinstance(result, dict) and set(result) == {'ok'} and result['ok'] is True
