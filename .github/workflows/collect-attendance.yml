@@ -40,6 +40,8 @@ jobs:
           AUDIENCE = 'https://liftlog-attendance-api.biltong.chatgpt.site/collector'
           COLLECT_URL = 'https://liftlog-attendance-api.biltong.chatgpt.site/api/collect-hourly'
 
+          CLIENT = 'LiftLog-Attendance-Collector/1.0 (+https://github.com/knappy-boy/workout)'
+
           class SafeFailure(Exception):
               def __init__(self, message):
                   self.public_message = message
@@ -50,7 +52,28 @@ jobs:
 
           opener = urllib.request.build_opener(NoRedirect)
 
+          def classify_denial(error):
+              # Never log raw headers, response text or any part of the identity.
+              if error.headers.get('cf-mitigated') == 'challenge':
+                  return 'interactive challenge'
+              if error.headers.get_content_type() == 'application/json':
+                  try:
+                      code = json.loads(error.read(4096)).get('error')
+                  except Exception:
+                      return 'nonstandard JSON error'
+                  return {
+                      'browser_collector_denied': 'browser request rejected',
+                      'collector_auth_required': 'job identity declined',
+                      'collection_failed': 'collector unavailable',
+                      'oidc_provider_unavailable': 'identity provider unavailable',
+                      'not_configured': 'configuration missing',
+                      'storage_unavailable': 'storage unavailable',
+                      'rate_limited': 'rate limited'
+                  }.get(code, 'other JSON error')
+              return 'hosting service returned a non-JSON error'
+
           def read(request, timeout, limit, stage):
+              request.add_header('User-Agent', CLIENT)
               try:
                   with opener.open(request, timeout=timeout) as response:
                       if response.status != 200:
@@ -61,7 +84,8 @@ jobs:
                       return body
               except urllib.error.HTTPError as error:
                   # Never print the exception, URL, response body or authorization.
-                  raise SafeFailure(stage + ' failed: HTTP ' + str(error.code)) from None
+                  reason = classify_denial(error) if stage == 'Collection' else 'identity unavailable'
+                  raise SafeFailure(f'{stage} failed: HTTP {error.code} ({reason})') from None
               except SafeFailure:
                   raise
               except Exception:
