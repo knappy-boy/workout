@@ -70,3 +70,11 @@
 #tab-stats .breakdown-controls select{width:100%;min-width:0;min-height:44px;padding-left:12px;padding-right:40px;background-position:right 14px center;font-size:14px}
 @media(max-width:360px){.progress-period-tabs{gap:4px}.progress-period-tab{padding-inline:7px}.exercise-history-heading-row{padding-inline:10px}}
 @media(prefers-reduced-motion:reduce){.lift-history-toggle svg{transition:none}}
+
+/* Approved bodyweight and cardio chart captions only. */
+#bwChartCaption,.cardio-chart-caption{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:8px 0 4px;font-size:12px;font-weight:650;line-height:1.5}
+#bwChartCaption{min-height:36px}
+#bwChartCaption [hidden],.cardio-chart-caption[hidden],.cardio-chart-caption [hidden]{display:none!important}
+#bwChartCaption .chart-reset{min-height:36px;padding:4px 10px;border:1px solid var(--black);border-radius:99px;background:var(--white);color:var(--black);font:inherit;cursor:pointer}
+#bwChartCaption .chart-reset:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.bw-chart-container .chart-readout,.cardio-plot .chart-readout{left:var(--chart-inspection-left,48px);max-width:calc(100% - var(--chart-inspection-left,48px) - 12px)}

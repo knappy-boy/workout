@@ -290,6 +290,100 @@
     const legacyKey = options.legacyKey || LEGACY_KEY;
     const notificationKey = `${legacyKey}:changed`;
 
+    // A phone can terminate a tab before IndexedDB starts its next transaction.
+    // Keep one short-lived checkpoint per writer, never a copy of the workout DB.
+    const pendingPrefix = name + ":pending-draft:";
+    const pendingKey = pendingPrefix + Date.now() + "-" + Math.random().toString(36).slice(2);
+    let checkpoint = null, unlock = null;
+
+    function writeCheckpoint() {
+      try { env.localStorage.setItem(pendingKey, JSON.stringify(checkpoint)); }
+      catch (_) { clearCheckpoint(); } // Private storage or quota limits must not block normal saves.
+    }
+    function clearCheckpoint() {
+      if (!checkpoint) return;
+      checkpoint = null;
+      try { env.localStorage.removeItem(pendingKey); } catch (_) {}
+      if (unlock) { unlock(); unlock = null; }
+    }
+    function stageDraft(edited, base, epoch) {
+      if (!base || !edited || base.id !== edited.id) { clearCheckpoint(); return; }
+      if (!checkpoint) {
+        checkpoint = { base, writing: null, epoch };
+        try {
+          if (env.navigator?.locks) {
+            const untilSaved = new Promise(resolve => { unlock = resolve; });
+            env.navigator.locks.request(pendingKey, () => untilSaved).catch(() => {});
+          }
+        } catch (_) { /* Locks are optional. The transaction still checks the baseline. */ }
+      }
+      checkpoint.edited = edited;
+      checkpoint.at = Date.now();
+      writeCheckpoint();
+    }
+    // Only one draft transaction can be in flight. The saved draft may match
+    // either side of it if the tab closes between commit and the success callback.
+    function startDraftWrite(edited, base) {
+      if (!checkpoint) return;
+      checkpoint.base = base;
+      checkpoint.writing = edited;
+      writeCheckpoint();
+    }
+    function finishDraftWrite(edited) {
+      if (checkpoint?.edited === edited) clearCheckpoint();
+    }
+    async function recoverPendingDraft(saved, {discardPending = false} = {}) {
+      let keys, storage;
+      try {
+        storage = env.localStorage;
+        keys = Object.keys(storage).filter(key => key.startsWith(pendingPrefix));
+        if (!keys.length) return saved;
+        if (env.navigator?.locks?.query) {
+          const {held, pending} = await env.navigator.locks.query();
+          const active = new Set([...held, ...pending].map(item => item.name));
+          keys = keys.filter(key => !active.has(key));
+        }
+      } catch (_) { return saved; }
+      const candidates = [];
+      for (const key of keys) {
+        let raw;
+        try {
+          raw = storage.getItem(key);
+          const item = JSON.parse(raw);
+          const age = Date.now() - item.at;
+          if (saved.draft && item.epoch === saved.epoch && age >= 0 && age <= 86400000 &&
+              item.edited?.id === saved.draft.id && item.edited.start === saved.draft.start &&
+              !equal(item.edited, saved.draft) &&
+              (equal(item.base, saved.draft) || equal(item.writing, saved.draft))) {
+            validateDraft(item.edited);
+            candidates.push({key, raw, edited: item.edited});
+            continue;
+          }
+        } catch (_) { /* Ignore malformed or expired checkpoints. */ }
+        try { if (storage.getItem(key) === raw) storage.removeItem(key); } catch (_) {}
+      }
+      // If replay failed (for example, storage is full), a confirmed Load saved
+      // data must still open the last good copy without another write attempt.
+      if (discardPending) {
+        for (const {key, raw} of candidates) {
+          try { if (storage.getItem(key) === raw) storage.removeItem(key); } catch (_) {}
+        }
+        return saved;
+      }
+      // Never pick a winner if two abandoned tabs edited the same baseline.
+      if (candidates.length !== 1) return saved;
+      const {key, raw, edited} = candidates[0];
+      try {
+        if (storage.getItem(key) !== raw) return saved;
+        const result = await saveDraft(edited, saved.draft, {epoch: saved.epoch});
+        try { if (storage.getItem(key) === raw) storage.removeItem(key); } catch (_) {}
+        return result;
+      } catch (error) {
+        if (error.code === "CONFLICT") return load();
+        throw error;
+      }
+    }
+
     const storageError = error => error instanceof StorageError ? error : new StorageError("STORAGE",
       "LiftLog could not save to this device. Keep this page open and export a backup before retrying.", error);
     function enqueue(operation) {
@@ -515,6 +609,7 @@
     }
     return {
       open, load, saveDB, editSession, saveDraft, finishWorkout, restore, exportRecovery,
+      stageDraft, startDraftWrite, finishDraftWrite, clearCheckpoint, recoverPendingDraft,
       reset: revision => restore(clone(defaults), revision),
       validateBackup: backup => parseBackup(backup, defaults),
       parseBackup: backup => parseBackup(backup, defaults),

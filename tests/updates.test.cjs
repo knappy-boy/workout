@@ -68,7 +68,16 @@ function harness(config = {}) {
     } finally { state.activeRequests--; }
   };
   const setTimer = (fn, duration) => {
-    const scaled = config.fastTimeouts && [8000, 10000, 15000, 20000, 90000].includes(duration) ? 35 : config.fastRetries && [5000, 15000].includes(duration) ? 5 : duration;
+    // Accelerate backoff only. The 15-second asset deadline uses the same duration
+    // and must stay intact when the retry actually downloads the whole shell.
+    const retry = config.fastRetries && state.statuses.at(-1)?.state === 'failed';
+    // Only shorten the deadline for the operation this case deliberately stalls.
+    // Slower CI workers still need time to hash real assets before registration.
+    const stalled = (config.hungFetch && duration === 15000) ||
+      (config.hungRegister && duration === 20000) ||
+      (config.hungInstall && duration === 90000) ||
+      ((config.hungVerify || config.noControl) && duration === 10000);
+    const scaled = config.fastTimeouts && stalled ? 35 : retry && [5000, 15000].includes(duration) ? 5 : duration;
     const timer = setTimeout(() => { state.timers.delete(timer); fn(); }, scaled); state.timers.add(timer); return timer;
   };
   const clearTimer = timer => { state.timers.delete(timer); clearTimeout(timer); };

@@ -6,6 +6,7 @@ const SHELL_ASSETS = /* LIFTLOG_ASSET_MANIFEST_START */ [
   "./style.css",
   "./theme-runtime.js",
   "./purple-themes.css",
+  "./approved-ui.css",
   "./storage.js",
   "./dates.js",
   "./logging.js",

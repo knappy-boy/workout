@@ -1,9 +1,9 @@
 /* Pure logger conversions and history selection. Stored strength weights use kg. */
 (function (root, factory) {
-  const api = factory(typeof module === "object" && module.exports ? require('./exercise-load.js') : root.LiftLogExerciseLoad);
+  const api = factory(typeof module === "object" && module.exports ? require('./exercise-load.js') : root.LiftLogExerciseLoad, typeof module === "object" && module.exports ? require('./dates.js') : root.LiftLogDates);
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.LiftLogLogging = api;
-})(typeof globalThis !== "undefined" ? globalThis : this, function (Load) {
+})(typeof globalThis !== "undefined" ? globalThis : this, function (Load, Dates) {
   const KG_TO_LBS = 2.20462;
 
   function number(value) {
@@ -207,6 +207,41 @@
       orderChanged, previousPosition, currentPosition };
   }
 
+  function completedSession(session, context, now) {
+    if (!session || session.id === context?.id || session.start == null || session.start === '') return false;
+    const start = Dates.asDate(session.start).getTime();
+    const end = session.end == null ? null : Dates.asDate(session.end).getTime();
+    return Number.isFinite(start) && start <= now && (end === null || Number.isFinite(end) && end >= start && end <= now);
+  }
+  function routineHistory(exId, exercise, sessions, context = null, templates = {}, now = Date.now()) {
+    const groups = new Map();
+    for (const session of sessions || []) {
+      if (!completedSession(session, context, now)) continue;
+      const start = Dates.asDate(session.start).getTime();
+      const sets = (session.entries?.[exId] || []).filter(set => {
+        if (!set || set.completed === false) return false;
+        if (exercise.type === 'cardio') return number(set.time) > 0 || number(set.dist) > 0;
+        const reps = number(set.r); return reps !== null && Number.isInteger(reps) && reps > 0;
+      });
+      if (!sets.length) continue;
+      const key = session.templateId ? `id:${session.templateId}` : session.templateName ? `name:${session.templateName}` : 'freestyle';
+      const previous = groups.get(key);
+      if (previous && Dates.asDate(previous.date).getTime() >= start) continue;
+      groups.set(key, {key, session, sets, date: session.start, sameRoutine: sameRoutine(session, context),
+        routine: session.templateName || templates[session.templateId]?.name || (session.templateId ? 'Unnamed routine' : 'Freestyle')});
+    }
+    return [...groups.values()].sort((a, b) => Dates.asDate(b.date).getTime() - Dates.asDate(a.date).getTime());
+  }
+  function historySetText(set, exercise, unit) {
+    if (exercise.type === 'cardio') {
+      return [number(set.time) !== null ? `${set.time} min` : '', number(set.dist) !== null ? `${set.dist} ${exercise.cardioMetric || 'km'}` : ''].filter(Boolean).join(' · ') || 'Metrics not recorded';
+    }
+    const mode = Load.resolveSetMode(set, exercise), raw = number(set.w);
+    const load = mode === 'bodyweight' ? 'Bodyweight' : raw === null ? 'Unknown load'
+      : `${displayWeight(raw, unit)}${unit}${mode === 'assisted' ? ' assistance' : mode === 'weighted' ? ' added' : ''}`;
+    return `${load} × ${set.r}`;
+  }
+
   function formatStrengthSet(set, exercise, unit) {
     const mode = Load.resolveSetMode(set, exercise);
     const load = mode === 'bodyweight' ? 'Bodyweight' : `${displayWeight(set.w || 0, unit)}${unit}${mode === 'assisted' ? ' assistance' : mode === 'weighted' ? ' added' : ''}`;
@@ -225,5 +260,5 @@
     if (unchanged && input.originalSourceId) result.sourceId = input.originalSourceId;
     return result;
   }
-  return { displayWeight, rowsFromSets, rowsForCopy, hasExerciseWork, planExerciseSwap, nextRow, createScrollLock, parseRows, unchangedDraft, actualSets, findLast, formatStrengthSet, estimatedSetText, parseBodyweightInput };
+  return { displayWeight, rowsFromSets, rowsForCopy, hasExerciseWork, planExerciseSwap, nextRow, createScrollLock, parseRows, unchangedDraft, actualSets, findLast, routineHistory, historySetText, formatStrengthSet, estimatedSetText, parseBodyweightInput };
 });

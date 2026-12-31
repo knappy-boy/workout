@@ -34,12 +34,12 @@ function harness(db) {
   const $ = selector => nodes[selector] || (nodes[selector] = element());
   const sandbox = {
     LiftLogTheme: require('./helpers/theme-runtime.cjs')(), LiftLogUpdates: {notifySafe() {}}, DB: db, LiftLogDates: dates, LiftLogLogging: logging, LiftLogExerciseLoad: require('../exercise-load.js'), $, document: { createElement: element, querySelector: $, body: element() },
-    window: { devicePixelRatio: 1 }, _libraryFilter: 'All', _exerciseHistoryExpanded: false, MUSCLE_COLORS: {},
+    LiftLogChartMotion: require('../chart-motion.js'), window: { devicePixelRatio: 1 }, _libraryFilter: 'All', _exerciseHistoryExpanded: false, MUSCLE_COLORS: {},
     getWeightUnit: () => db.user.useLbs ? 'lbs' : 'kg', convertWeight: value => db.user.useLbs ? Number((Number(value) * 2.20462).toFixed(1)) : Number(value),
     findLastSessionWithExercise: id => logging.findLast(id, db.exercises[id], db.sessions),
     getLatestBodyweight: () => db.bodyweight.at(-1)?.kg,
     renderLibraryTabs() {}, renderTemplates() {}, drawBodyweightChart() {}, renderBodyweightEntries() {}, updateBodyweightUnitLabel() {},
-    renderBreakdownChart() {}, formatAxisValue: value => String(value)
+    renderBreakdownChart() {}, updateChartInspection() {}, updateChartDataTable() {}, formatAxisValue: value => String(value)
   };
   vm.createContext(sandbox);
   vm.runInContext(source.slice(source.indexOf('// --- MODAL WORKFLOW HELPERS ---'), source.indexOf('// --- TABS & NAVIGATION ---')), sandbox);
@@ -127,8 +127,8 @@ test('stats history escapes imported cardio units and single-point charts never 
   vm.runInContext(section('function updateStatsChart()', '// --- EXPORT / IMPORT ---'), h.sandbox);
   h.sandbox.updateStatsChart();
   assert.doesNotMatch(h.$('#exerciseHistory').innerHTML, /<img/);
-  assert.match(h.$('#exerciseHistory').innerHTML, /1\.5&lt;img/);
-  assert.ok(h.calls.some(call => call.method === 'fillText' && call.args[0] === 'Need more data for chart'));
+  assert.match(h.$('#exerciseHistory').innerHTML, /1\.5\s*&lt;img/);
+  assert.ok(h.calls.some(call => call.method === 'arc'), 'one cardio record draws an actual point');
   db.exercises.run = { id: 'run', name: 'Bench', type: 'strength' };
   db.sessions[0].entries.run = [{ w: '60', r: '8' }];
   h.sandbox.updateStatsChart();
@@ -202,7 +202,8 @@ test('CSV round-trips punctuation/newlines/zero weight in kg regardless of displ
   const output = h.sandbox.exportCSV();
   const rows = parseCSV(output);
   assert.equal(rows[0][4], 'Weight (kg)');
-  assert.equal(rows[1].length, 15);
+  assert.equal(rows[1].length, rows[0].length);
+  assert.equal(rows[0][15], 'Workout ID');
   assert.equal(rows[1][1], 'Push, A');
   assert.equal(rows[1][2], name);
   assert.equal(rows[1][4], '0');

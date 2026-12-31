@@ -107,11 +107,14 @@ function queueStateSave(kind) {
   if (LiftLogStorage.equal(edited, base)) return SAVE_QUEUE;
   const epoch = STORAGE_EPOCH;
   if (kind === "db") QUEUED_DB = copyState(edited); else QUEUED_DRAFT = copyState(edited);
+  if (kind === "draft") STORE.stageDraft?.(edited, BASE_DRAFT, epoch);
   PENDING_SAVES++; updateSaveStatus();
   SAVE_QUEUE = SAVE_QUEUE.then(async () => {
     if (STORAGE_ERROR) return false;
     try {
+      if (kind === "draft") STORE.startDraftWrite?.(edited, base);
       const result = await (kind === "db" ? STORE.saveDB(edited, base, {epoch}) : STORE.saveDraft(edited, base, {epoch}));
+      if (kind === "draft") STORE.finishDraftWrite?.(edited);
       STORAGE_REVISION = result.revision;
       // A write to one part must never adopt another window’s newer baseline.
       // Otherwise retry/finish could treat stale local data as intentional deletion.
@@ -123,7 +126,7 @@ function queueStateSave(kind) {
         ACTIVE_SESSION = copyState(result.draft); QUEUED_DRAFT = copyState(ACTIVE_SESSION);
       }
       return true;
-    } catch (error) { return storageFailure(error); }
+    } catch (error) { STORE.clearCheckpoint?.(); return storageFailure(error); }
   }).finally(() => { PENDING_SAVES--; updateSaveStatus(); });
   return SAVE_QUEUE;
 }
@@ -246,7 +249,7 @@ function renderRecentLogs() {
   const container = $("#recentLogs");
   container.innerHTML = "";
 
-  const recentSessions = DB.sessions.slice(0, 3);
+  const recentSessions = DB.sessions.slice().sort((a, b) => LiftLogDates.asDate(b.start) - LiftLogDates.asDate(a.start)).slice(0, 3);
 
   if (recentSessions.length === 0) {
     container.innerHTML = '<p class="muted">No workouts yet.</p>';
@@ -257,7 +260,7 @@ function renderRecentLogs() {
     const div = document.createElement("div");
     div.className = "recent-log-item";
 
-    const date = new Date(sess.start);
+    const date = LiftLogDates.asDate(sess.start);
     const dateStr = date.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' });
     const completedExercises = LiftLogDates.completedExerciseIds(sess, DB.exercises);
     const exerciseCount = completedExercises.length;
@@ -299,13 +302,27 @@ function populateDashboardTemplates() {
   });
 }
 
+function clearBodyweightError() {
+  $("#bwInput").removeAttribute("aria-invalid");
+  $("#bwInputError").hidden = true;
+}
+$("#bwInput").addEventListener("input", clearBodyweightError);
 $("#btnLogBW").addEventListener("click", () => {
-  const inputVal = parseFloat($("#bwInput").value);
-  if (!inputVal) return;
-  // Convert to kg if user is using lbs
+  const input = $("#bwInput");
+  const inputVal = Number(input.value);
   const kg = DB.user.useLbs ? inputVal * LBS_TO_KG : inputVal;
+  // Keep invalid readings out of the shared DB, or every subsequent save can fail.
+  if (!Number.isFinite(kg) || kg <= 0) {
+    const message = $("#bwInputError");
+    input.setAttribute("aria-invalid", "true");
+    message.textContent = "Enter a weight greater than zero in " + getWeightUnit() + ".";
+    message.hidden = false;
+    input.focus();
+    return;
+  }
+  clearBodyweightError();
   DB.bodyweight.push({ date: new Date().toISOString(), kg });
-  DB.bodyweight.sort((a,b) => new Date(a.date) - new Date(b.date));
+  DB.bodyweight.sort((a,b) => LiftLogDates.asDate(a.date) - LiftLogDates.asDate(b.date));
   saveDB();
   drawBodyweightChart();
   renderBodyweightEntries();
@@ -321,7 +338,7 @@ const _chartAnimator = LiftLogChartMotion.createAnimator({
   reduced: () => _chartMotionPreference.matches || document.hidden
 });
 let _bwPaintFrame = null, _statsResizeFrame = null, _bwVisualAnimation = null;
-let _bwPointCount = 0, _bwPlotWidth = 1;
+let _bwPointCount = 0, _bwPlotWidth = 1, _bwPlotLeft = 40;
 const bwCanvas = $("#bwChart");
 function queueBodyweightPaint() {
   if (_bwPaintFrame !== null) return;
@@ -340,7 +357,7 @@ function zoomBodyweight(nextZoom, anchor = 0.5) {
 }
 function bodyweightAnchor(clientX) {
   const rect = bwCanvas.getBoundingClientRect();
-  return Math.max(0, Math.min(1, (clientX - rect.left - 40) / Math.max(1, rect.width - 60)));
+  return Math.max(0, Math.min(1, (clientX - rect.left - _bwPlotLeft) / Math.max(1, _bwPlotWidth)));
 }
 function bodyweightPan(dx, startOffset, startZoom = _bwZoom) {
   const { count } = LiftLogChartMotion.viewport(_bwPointCount, startZoom, startOffset);
@@ -444,6 +461,7 @@ _bwControls.setAttribute("aria-label", "Bodyweight chart zoom");
   _bwControls.appendChild(button);
 });
 document.querySelector(".bw-chart-toolbar").appendChild(_bwControls);
+$('#bwResetZoom').addEventListener('click',()=>{_bwZoom=1;_bwPanOffset=0;stopBodyweightGesture();drawBodyweightChart();});
 const _bwHint = document.querySelector(".bw-zoom-hint");
 if (_bwHint) _bwHint.textContent = "Tap a point for its value · pinch to zoom · drag to pan";
 function redrawVisibleStats() {
@@ -472,6 +490,7 @@ document.addEventListener("visibilitychange", () => {
 function updateBodyweightUnitLabel() {
   const label = $("#bwUnitLabel");
   if (label) label.textContent = getWeightUnit();
+  clearBodyweightError();
 }
 
 function renderBodyweightEntries() {
@@ -490,7 +509,7 @@ function renderBodyweightEntries() {
   const unit = getWeightUnit();
   recent.forEach((entry, idx) => {
     const actualIdx = DB.bodyweight.length - 1 - idx;
-    const date = new Date(entry.date);
+    const date = LiftLogDates.asDate(entry.date);
     const dateStr = date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: '2-digit' });
     const displayWeight = convertWeight(entry.kg);
 
@@ -578,100 +597,214 @@ function updateChartDataTable(canvas, captionText, rows) {
 }
 
 function drawBodyweightChart({ animate = false } = {}) {
-  const canvas = $("#bwChart");
-  const now = new Date();
+  const canvas = $("#bwChart"),
+    now = new Date();
+  const asDate = LiftLogDates.asDate;
   let data = [...DB.bodyweight];
   if (_bwPeriod === "month") {
-    const cutoff = new Date(now); cutoff.setDate(cutoff.getDate() - 30);
-    data = data.filter(d => new Date(d.date) >= cutoff);
+    const cutoff = new Date(now);
+    cutoff.setDate(cutoff.getDate() - 30);
+    data = data.filter((d) => asDate(d.date) >= cutoff);
   } else if (_bwPeriod === "year") {
-    const cutoff = new Date(now); cutoff.setFullYear(cutoff.getFullYear() - 1);
-    data = data.filter(d => new Date(d.date) >= cutoff);
+    const cutoff = new Date(now);
+    cutoff.setFullYear(cutoff.getFullYear() - 1);
+    data = data.filter((d) => asDate(d.date) >= cutoff);
   }
   _bwPointCount = data.length;
+  if (data.length < 3) {
+    _bwZoom = 1;
+    _bwPanOffset = 0;
+  }
   const rect = canvas.getBoundingClientRect();
   if (rect.width <= 0 || rect.height <= 0) return;
   const dpr = window.devicePixelRatio || 1;
-  if (canvas.width !== Math.round(rect.width * dpr) || canvas.height !== Math.round(rect.height * dpr)) {
-    canvas.width = Math.round(rect.width * dpr); canvas.height = Math.round(rect.height * dpr);
+  if (
+    canvas.width !== Math.round(rect.width * dpr) ||
+    canvas.height !== Math.round(rect.height * dpr)
+  ) {
+    canvas.width = Math.round(rect.width * dpr);
+    canvas.height = Math.round(rect.height * dpr);
   }
   const ctx = canvas.getContext("2d");
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const w = rect.width, h = rect.height;
-  const isDark = document.body.classList.contains("theme-dark");
-  const textColor = LiftLogTheme.chartColors().ink;
+  const w = rect.width,
+    h = rect.height,
+    { ink, grid, accent } = LiftLogTheme.chartColors(),
+    unit = getWeightUnit();
+  const format = (value) =>
+    Number(value).toLocaleString(undefined, { maximumFractionDigits: 10 });
   ctx.clearRect(0, 0, w, h);
   canvas.setAttribute("role", "img");
   updateChartInspection(canvas, []);
-  updateChartDataTable(canvas, `Bodyweight · ${getWeightUnit()}`, data.map(item => [new Date(item.date).toLocaleDateString(), convertWeight(item.kg)]));
-  if (data.length < 2) {
-    ctx.font = "14px -apple-system, sans-serif"; ctx.fillStyle = textColor; ctx.textAlign = "center";
-    ctx.fillText("Log more data to see chart", w / 2, h / 2);
-    canvas.setAttribute("aria-label", "Bodyweight chart. Log at least two entries in this period to see a trend.");
+  updateChartDataTable(
+    canvas,
+    `Bodyweight · ${unit}`,
+    data.map((item) => [
+      asDate(item.date).toLocaleDateString(),
+      convertWeight(item.kg),
+    ]),
+  );
+  const caption = $("#bwChartCaption"),
+    measure = $("#bwChartMeasure"),
+    hint = $("#bwChartHint"),
+    reset = $("#bwResetZoom");
+  if (caption) caption.hidden = !data.length;
+  if (measure) measure.textContent = `Weight (${unit})`;
+  if (hint) {
+    hint.hidden = data.length === 1 || _bwZoom > 1;
+    hint.textContent =
+      data.length > 2 ? "Tap a point · pinch to zoom" : "Tap a point";
+  }
+  if (reset) reset.hidden = _bwZoom <= 1;
+  if (!data.length) {
+    ctx.font = "14px -apple-system, sans-serif";
+    ctx.fillStyle = ink;
+    ctx.textAlign = "center";
+    ctx.fillText("No bodyweight entries in this period", w / 2, h / 2);
+    canvas.setAttribute(
+      "aria-label",
+      "Bodyweight chart. No entries in this period.",
+    );
     return;
   }
-  const padding = { top: 20, right: 20, bottom: 40, left: 40 };
-  const { width: chartW, height: chartH } = LiftLogChartMotion.plotGeometry(w, h, padding);
+  const values = data.map((d) => convertWeight(d.kg));
+  const axis = LiftLogChartMotion.axisTicks(values, {
+    maxTicks: 5,
+    minSpan: DB.user.useLbs ? 2.2 : 1,
+  });
+  ctx.font = "12px -apple-system, sans-serif";
+  const labelWidth = Math.max(
+    ...axis.labels.map(
+      (label) => ctx.measureText?.(label)?.width ?? label.length * 7,
+    ),
+  );
+  const padding = {
+    top: 24,
+    right: 20,
+    bottom: 40,
+    left: Math.max(40, Math.ceil(labelWidth) + 12),
+  };
+  canvas.parentElement?.style?.setProperty(
+    "--chart-inspection-left",
+    `${padding.left + 8}px`,
+  );
+  const { width: chartW, height: chartH } = LiftLogChartMotion.plotGeometry(
+    w,
+    h,
+    padding,
+  );
   _bwPlotWidth = Math.max(1, chartW);
+  _bwPlotLeft = padding.left;
   const view = LiftLogChartMotion.viewport(data.length, _bwZoom, _bwPanOffset);
   _bwPanOffset = view.offset;
-  const span = Math.max(1, view.count - 1);
-  const startIdx = Math.floor(view.offset), endIdx = Math.min(data.length - 1, Math.ceil(view.offset + span));
-  const values = data.map(d => convertWeight(d.kg));
-  // A fixed Y range for the selected period prevents vertical jumps while panning.
-  const stepSize = DB.user.useLbs ? 10 : 5;
-  const minVal = Math.floor(Math.min(...values) / stepSize) * stepSize - stepSize;
-  const maxVal = Math.ceil(Math.max(...values) / stepSize) * stepSize + stepSize;
-  const range = maxVal - minVal || 1;
-  const pointX = i => padding.left + (i - view.offset) / span * chartW;
-  const pointY = value => padding.top + chartH - (value - minVal) / range * chartH;
-  ctx.font = "11px -apple-system, sans-serif"; ctx.fillStyle = textColor; ctx.textAlign = "right";
-  for (let value = minVal; value <= maxVal; value += stepSize) {
-    const y = pointY(value);
-    ctx.fillText(value.toFixed(0), padding.left - 8, y + 4);
-    ctx.strokeStyle = LiftLogTheme.chartColors().grid; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(padding.left, y); ctx.lineTo(w - padding.right, y); ctx.stroke();
-  }
-  const labelStep = Math.max(1, Math.ceil(view.count / 5));
+  const span = Math.max(1, view.count - 1),
+    first = Math.floor(view.offset),
+    last = Math.min(data.length - 1, Math.ceil(view.offset + span));
+  const px = (i) =>
+    padding.left +
+    (data.length === 1 ? 0.5 : (i - view.offset) / span) * chartW;
+  const py = (value) =>
+    padding.top +
+    chartH -
+    ((value - axis.min) / (axis.max - axis.min)) * chartH;
+  ctx.fillStyle = ink;
+  ctx.textAlign = "right";
+  axis.ticks.forEach((value, i) => {
+    const y = py(value);
+    ctx.fillText(axis.labels[i], padding.left - 8, y + 4);
+    ctx.strokeStyle = grid;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padding.left, y);
+    ctx.lineTo(w - padding.right, y);
+    ctx.stroke();
+  });
   ctx.textAlign = "center";
-  const xLabels = [];
-  for (let i = startIdx; i <= endIdx; i++) {
-    const x = pointX(i);
+  const candidates = [],
+    step = Math.max(1, Math.ceil(view.count / 5));
+  for (let i = first; i <= last; i++) {
+    const x = px(i);
     if (x < padding.left || x > w - padding.right) continue;
-    if (i % labelStep === 0 || i === data.length - 1) {
-      const date = new Date(data[i].date);
-      const label = `${date.getDate()}/${date.getMonth() + 1}`;
-      xLabels.push({ x, label, width: ctx.measureText?.(label)?.width ?? label.length * 6 });
+    if (i % step === 0 || i === data.length - 1) {
+      const d = asDate(data[i].date),
+        label =
+          data.length === 1
+            ? d.toLocaleDateString("en-GB", {
+                day: "numeric",
+                month: "short",
+                year: "numeric",
+              })
+            : `${d.getDate()}/${d.getMonth() + 1}`;
+      candidates.push({
+        x,
+        label,
+        width: ctx.measureText?.(label)?.width ?? label.length * 6,
+      });
     }
   }
-  LiftLogChartMotion.spacedAxisLabels(xLabels).forEach(item => ctx.fillText(item.label, item.x, h - padding.bottom + 20));
-  ctx.save(); ctx.beginPath(); ctx.rect(padding.left - 1, padding.top - 6, chartW + 2, chartH + 12); ctx.clip();
-  ctx.beginPath(); ctx.strokeStyle = LiftLogTheme.chartColors().accent; ctx.lineWidth = 3;
-  for (let i = startIdx; i <= endIdx; i++) {
-    if (i === startIdx) ctx.moveTo(pointX(i), pointY(values[i])); else ctx.lineTo(pointX(i), pointY(values[i]));
+  LiftLogChartMotion.spacedAxisLabels(candidates).forEach((item) =>
+    ctx.fillText(item.label, item.x, h - padding.bottom + 20),
+  );
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(padding.left - 1, padding.top - 6, chartW + 2, chartH + 12);
+  ctx.clip();
+  ctx.beginPath();
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 3;
+  for (let i = first; i <= last; i++) {
+    if (i === first) ctx.moveTo(px(i), py(values[i]));
+    else ctx.lineTo(px(i), py(values[i]));
   }
-  ctx.stroke(); ctx.restore();
-  // Clip the connecting line, not the visible points: edge dots need their full
-  // radius inside the canvas margins, including while the chart is panned.
-  ctx.fillStyle = LiftLogTheme.chartColors().accent; ctx.strokeStyle = LiftLogTheme.chartColors().accent; ctx.lineWidth = 1.3;
-  for (let i = startIdx; i <= endIdx; i++) {
-    const x = pointX(i);
+  ctx.stroke();
+  ctx.restore();
+  ctx.fillStyle = accent;
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 1.3;
+  for (let i = first; i <= last; i++) {
+    const x = px(i);
     if (x < padding.left || x > w - padding.right) continue;
-    ctx.beginPath(); ctx.arc(x, pointY(values[i]), 4, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(x, py(values[i]), 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
   }
-  updateChartInspection(canvas, data.map((item, i) => ({ x: pointX(i), y: pointY(values[i]),
-    label: `${new Date(item.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })} · ${values[i]} ${getWeightUnit()}`
-  })).filter(point => point.x >= padding.left && point.x <= w - padding.right));
-  if (_bwZoom > 1) {
-    ctx.font = "10px -apple-system, sans-serif"; ctx.fillStyle = textColor; ctx.textAlign = "right";
-    ctx.fillText(`${Math.round(_bwZoom * 100)}%`, w - 5, 15);
+  if (data.length === 1) {
+    ctx.fillStyle = ink;
+    ctx.font = "600 13px -apple-system, sans-serif";
+    ctx.fillText(
+      `${format(values[0])} ${unit}`,
+      px(0),
+      Math.max(16, py(values[0]) - 14),
+    );
   }
-  const first = data[startIdx], last = data[endIdx];
-  canvas.setAttribute("aria-label", `Bodyweight chart, ${data.length} entries in this period. Visible from ${new Date(first.date).toLocaleDateString()} at ${values[startIdx]} ${getWeightUnit()} to ${new Date(last.date).toLocaleDateString()} at ${values[endIdx]} ${getWeightUnit()}. Tap a point for its value. Use plus and minus to zoom, left and right arrows to pan, Home to reset; Enter or Shift and arrow keys to read values, Escape to dismiss.`);
+  updateChartInspection(
+    canvas,
+    data
+      .map((item, i) => ({
+        x: px(i),
+        y: py(values[i]),
+        label: `${asDate(item.date).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })} · ${format(values[i])} ${unit}`,
+      }))
+      .filter(
+        (point) => point.x >= padding.left && point.x <= w - padding.right,
+      ),
+  );
+  canvas.setAttribute(
+    "aria-label",
+    `Bodyweight chart, ${data.length} entries in this period. Tap a point for its value. Use plus and minus to zoom, left and right to pan, Home to reset; Enter or Shift and arrow keys to read values, Escape to dismiss.`,
+  );
   _bwVisualAnimation?.cancel();
-  if (animate && !_chartMotionPreference.matches && !document.hidden && canvas.animate) {
-    _bwVisualAnimation = canvas.animate([{ opacity: 0.45 }, { opacity: 1 }], { duration: 180, easing: "ease-out" });
-  }
+  if (
+    animate &&
+    !_chartMotionPreference.matches &&
+    !document.hidden &&
+    canvas.animate
+  )
+    _bwVisualAnimation = canvas.animate([{ opacity: 0.45 }, { opacity: 1 }], {
+      duration: 180,
+      easing: "ease-out",
+    });
 }
 
 // Calendar state
@@ -920,7 +1053,7 @@ function renderExerciseLibrary() {
     let historyHtml = '<div class="ex-history muted small">No history yet</div>';
 
     if (lastSession) {
-      const date = new Date(lastSession.date);
+      const date = LiftLogDates.asDate(lastSession.date);
       const dateStr = date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
       const unit = getWeightUnit();
       const sets = lastSession.sets.map(s => {
@@ -1600,6 +1733,38 @@ function captureLogDraft() {
   return saveDraft();
 }
 
+let logHistoryScroll = 0;
+function openLogExerciseHistory(exercise, items) {
+  const dialog = $("#logExerciseHistoryDialog");
+  const launcher = $("#btnLogExerciseHistory");
+  if (!items.length || dialog.open) return;
+  logHistoryScroll = $("#logModal .drawer-body").scrollTop;
+  launcher?.focus({preventScroll: true});
+  $("#logExerciseHistoryTitle").textContent = exercise.name;
+  $("#logExerciseHistoryList").innerHTML = items.map(item => {
+    const date = LiftLogDates.asDate(item.date);
+    const label = date.toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: 'numeric'});
+    const clock = /^\d{4}-\d{2}-\d{2}$/.test(item.date) ? 'Time not recorded' : date.toLocaleTimeString('en-GB', {hour: '2-digit', minute: '2-digit'});
+    return `<section class="logger-routine-record"><h3>${escapeHTML(item.routine)}</h3><time datetime="${escapeHTML(item.date)}">${escapeHTML(label)} · ${escapeHTML(clock)}</time><div class="logger-previous-sets">${item.sets.map((set, index) => `<span class="logger-previous-set" aria-label="Set ${index + 1}">${escapeHTML(LiftLogLogging.historySetText(set, exercise, CURRENT_LOG_UNIT))}</span>`).join('')}</div></section>`;
+  }).join('');
+  dialog.showModal();
+  $("#logExerciseHistoryTitle").focus({preventScroll: true});
+}
+$("#logExerciseHistoryDialog").addEventListener('keydown', event => {
+  if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); $("#logExerciseHistoryDialog").close(); return; }
+  trapModalFocus(event, $("#logExerciseHistoryDialog"));
+});
+$("#btnCloseLogExerciseHistory").addEventListener('click', () => $("#logExerciseHistoryDialog").close());
+$("#logExerciseHistoryDialog").addEventListener('click', event => {
+  if (event.target === $("#logExerciseHistoryDialog")) $("#logExerciseHistoryDialog").close();
+});
+$("#logExerciseHistoryDialog").addEventListener('close', () => {
+  $("#btnLogExerciseHistory")?.focus({preventScroll: true});
+  const scroller = $("#logModal .drawer-body");
+  scroller.scrollTop = logHistoryScroll;
+  requestAnimationFrame(() => { if (!$("#logExerciseHistoryDialog").open) scroller.scrollTop = logHistoryScroll; });
+});
+
 function openLogger(exId, {preserveScroll = false, preserveLauncher = false} = {}) {
   if (!ACTIVE_SESSION || !DB.exercises[exId] || LOG_SAVING) return;
   if (!preserveLauncher && !CURRENT_LOG_EX) LOGGER_RETURN_FOCUS = document.activeElement;
@@ -1625,19 +1790,26 @@ function openLogger(exId, {preserveScroll = false, preserveLauncher = false} = {
   history.hidden = true;
   $("#loggerCopySlot").innerHTML = "";
   const last = LiftLogLogging.findLast(exId, ex, DB.sessions, ACTIVE_SESSION);
-  if (last) {
-    const dateText = new Date(last.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
-    const routine = last.session.templateName || (last.session.templateId ? 'another routine' : 'Freestyle');
+  const routineHistory = LiftLogLogging.routineHistory(exId, ex, DB.sessions, ACTIVE_SESSION, DB.templates);
+  const previous = last || routineHistory.find(item => item.sameRoutine) || routineHistory[0];
+  if (previous) {
+    const last = previous;
+    const dateText = LiftLogDates.asDate(last.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    const routine = last.session.templateName || DB.templates[last.session.templateId]?.name || (last.session.templateId ? 'another routine' : 'Freestyle');
     const context = last.sameRoutine
       ? (ACTIVE_SESSION.templateId || ACTIVE_SESSION.templateName ? 'Last in this routine' : 'Last freestyle workout')
       : `Last in ${routine}`;
-    const performance = LiftLogLogging.rowsFromSets(ex, last.sets, CURRENT_LOG_UNIT).map((row, index) =>
-      ex.type === 'cardio'
-        ? `<span class="logger-previous-set" aria-label="Set ${index + 1}">${escapeHTML(row.a)} min · ${escapeHTML(row.b)} ${escapeHTML(ex.cardioMetric || 'km')}</span>`
-        : `<span class="logger-previous-set" aria-label="Set ${index + 1}">${escapeHTML(LiftLogLogging.formatStrengthSet(row.originalSet, ex, CURRENT_LOG_UNIT))}</span>`
-    ).join("");
+    const performance = last.sets.map((set, index) => `<span class="logger-previous-set" aria-label="Set ${index + 1}">${escapeHTML(LiftLogLogging.historySetText(set, ex, CURRENT_LOG_UNIT))}</span>`).join('');
     history.hidden = false;
-    history.innerHTML = `<details class="logger-history-details" open><summary><span><strong>${escapeHTML(context)}</strong><time datetime="${escapeHTML(last.date)}">${escapeHTML(dateText)}</time></span><span class="logger-history-chevron" aria-hidden="true"><span class="logger-symbol logger-symbol-caret"></span></span></summary><div class="logger-previous-sets">${performance}</div></details>`;
+    history.innerHTML = `<div id="loggerPreviousHeader"><button type="button" id="btnTogglePreviousSets" aria-expanded="true" aria-controls="loggerPreviousSets"><span><strong>${escapeHTML(context)}</strong><time datetime="${escapeHTML(last.date)}">${escapeHTML(dateText)}</time></span><span class="logger-history-chevron" aria-hidden="true"><span class="logger-symbol logger-symbol-caret"></span></span></button><button type="button" id="btnLogExerciseHistory" aria-label="View completed history for ${escapeHTML(ex.name)} across routines" aria-haspopup="dialog"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><circle cx="12" cy="7.5" r=".8" class="logger-info-dot"/></svg></button></div><div class="logger-previous-sets" id="loggerPreviousSets">${performance}</div>`;
+    $("#btnTogglePreviousSets").addEventListener('click', () => {
+      const sets = $("#loggerPreviousSets"); sets.hidden = !sets.hidden;
+      $("#btnTogglePreviousSets").setAttribute('aria-expanded', String(!sets.hidden));
+    });
+    $("#btnLogExerciseHistory").hidden = !routineHistory.length;
+    $("#btnLogExerciseHistory").addEventListener('click', () => openLogExerciseHistory(ex, routineHistory));
+  }
+  if (last) {
     const copy = document.createElement('button');
     copy.type = 'button';
     copy.className = 'logger-icon-button logger-copy-last';
@@ -2265,7 +2437,7 @@ function renderHistory() {
   // Group sessions by month
   const monthGroups = {};
   DB.sessions.forEach(sess => {
-    const date = new Date(sess.start);
+    const date = LiftLogDates.asDate(sess.start);
     const monthKey = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
     const monthLabel = date.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
     if (!monthGroups[monthKey]) {
@@ -2294,19 +2466,19 @@ function renderHistory() {
     const content = document.createElement("div");
     content.className = 'history-month-content';
 
-    group.sessions.sort((a, b) => Date.parse(b.start) - Date.parse(a.start)).forEach(sess => {
+    group.sessions.sort((a, b) => LiftLogDates.asDate(b.start) - LiftLogDates.asDate(a.start)).forEach(sess => {
       const div = document.createElement("details");
       div.className = "history-entry history-workout";
       div.dataset.session = sess.id;
       div.open = openWorkouts.has(sess.id);
 
-      const date = new Date(sess.start).toLocaleDateString('en-GB', {weekday: 'short', day: 'numeric', month: 'short'});
+      const date = LiftLogDates.asDate(sess.start).toLocaleDateString('en-GB', {weekday: 'short', day: 'numeric', month: 'short'});
 
       // Calculate workout duration
       let durationStr = "";
       if (sess.end) {
-        const startTime = new Date(sess.start).getTime();
-        const endTime = new Date(sess.end).getTime();
+        const startTime = LiftLogDates.asDate(sess.start).getTime();
+        const endTime = LiftLogDates.asDate(sess.end).getTime();
         const durationMins = Math.max(0, Math.round((endTime - startTime) / 60000));
         if (Number.isFinite(durationMins) && durationMins >= 60) {
           const hours = Math.floor(durationMins / 60);
@@ -2461,6 +2633,12 @@ function renderStats() {
 }
 
 function updateStatsChart() {
+    const selectedExercise = DB.exercises[$("#statExSelect").value];
+    const cardioCaption = $("#cardioChartCaption");
+    if (cardioCaption) cardioCaption.hidden = selectedExercise?.type !== 'cardio';
+    if (selectedExercise?.type === 'cardio') { updateCardioStatsChart(); return; }
+    $("#progChart").removeAttribute?.('aria-describedby');
+    $("#progChart").parentElement?.classList?.remove('cardio-plot');
     const exId = $("#statExSelect").value;
     const requestedMetric = $("#statChartType").value;
     const chartType = requestedMetric.endsWith("maxWeight") ? "maxWeight" : "volume";
@@ -2698,30 +2876,341 @@ function updateStatsChart() {
     })));
 }
 
+function updateCardioStatsChart() {
+  const canvas = $("#progChart"),
+    exId = $("#statExSelect").value,
+    ex = DB.exercises[exId];
+  const metric = $("#statChartType"),
+    measure = metric.value === "distance" ? "distance" : "time";
+  const key = measure === "time" ? "time" : "dist",
+    name = measure === "time" ? "Time" : "Distance";
+  const unit = measure === "time" ? "minutes" : ex.cardioMetric || "km";
+  const period = $("#progressRange").dataset.period || "all";
+  const range = LiftLogDates.progressRange(
+    period,
+    $("#progressFrom").value,
+    $("#progressTo").value,
+  );
+  $("#progressCustomDates").hidden = period !== "custom";
+  $("#progressRangeStatus").textContent = range.error || range.label;
+  $("#progressRangeStatus").classList?.toggle?.("is-error", !!range.error);
+  [$("#progressFrom"), $("#progressTo")].forEach((input) =>
+    input.setAttribute?.("aria-invalid", String(!!range.error)),
+  );
+  document.querySelectorAll?.(".progress-period-tab").forEach((button) => {
+    const active = button.dataset.period === period;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+  });
+  $("#statExercisePill").style.setProperty?.(
+    "--progress-muscle",
+    MUSCLE_COLORS.Cardio || "#FFD54F",
+  );
+  $("#statLoadMode").hidden = true;
+  $("#statLoadMode").value = "";
+  metric.hidden = false;
+  metric.innerHTML = "";
+  for (const value of ["time", "distance"]) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = value === "time" ? "Time" : "Distance";
+    metric.appendChild(option);
+  }
+  metric.value = measure;
+  metric.dataset.exerciseId = exId;
+  const valid = (value) =>
+    value !== null &&
+    value !== undefined &&
+    typeof value !== "boolean" &&
+    String(value).trim() !== "" &&
+    Number.isFinite(Number(value)) &&
+    Number(value) >= 0;
+  const history = DB.sessions
+    .map((s) => ({
+      date: s.start,
+      sets: LiftLogDates.completedSets(s.entries?.[exId], ex),
+    }))
+    .filter((s) => s.sets.length && LiftLogDates.inProgressRange(s.date, range))
+    .sort((a, b) => LiftLogDates.asDate(a.date) - LiftLogDates.asDate(b.date));
+  const points = history
+    .map((s) => {
+      const known = s.sets.filter((set) => valid(set[key]));
+      return {
+        ...s,
+        count: known.length,
+        value: known.reduce((sum, set) => sum + Number(set[key]), 0),
+        partial: known.length < s.sets.length,
+      };
+    })
+    .filter((s) => s.count);
+  const note = $("#statMetricNote");
+  note.textContent =
+    points.length < history.length || points.some((s) => s.partial)
+      ? `Only recorded ${name.toLowerCase()} is totalled. Sessions without this measure are omitted; partial totals are marked.`
+      : "";
+  note.hidden = !note.textContent;
+  const toggle = $("#btnToggleLiftHistory"),
+    expanded = _exerciseHistoryExpanded && !!history.length;
+  $("#exerciseHistoryRegion").hidden = !expanded;
+  toggle.disabled = !history.length;
+  toggle.setAttribute?.("aria-expanded", String(expanded));
+  toggle.setAttribute?.(
+    "aria-label",
+    `${expanded ? "Collapse" : "Expand"} lift history, ${history.length} sessions in this date range`,
+  );
+  toggle.onclick = () => {
+    _exerciseHistoryExpanded = !_exerciseHistoryExpanded;
+    updateStatsChart();
+  };
+  $("#exerciseHistory").innerHTML = history
+    .slice()
+    .reverse()
+    .map(
+      (s) =>
+        `<div class="ex-history-item"><div class="ex-history-date"><strong>${LiftLogDates.asDate(s.date).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "2-digit" })}</strong></div><div class="ex-history-sets">${s.sets.map((set) => `<span class="set-tag">${valid(set.time) ? escapeHTML(set.time) : "—"} min / ${valid(set.dist) ? escapeHTML(set.dist) : "—"} ${escapeHTML(ex.cardioMetric || "km")}</span>`).join("")}</div></div>`,
+    )
+    .join("");
+  $("#cardioChartUnit").textContent = `${name} (${unit})`;
+  $("#cardioChartHint").textContent = "Tap a point for details";
+  $("#cardioChartHint").hidden = points.length <= 1;
+  const rect = canvas.getBoundingClientRect(),
+    dpr = window.devicePixelRatio || 1;
+  canvas.width = rect.width * dpr;
+  canvas.height = rect.height * dpr;
+  const ctx = canvas.getContext("2d");
+  ctx.scale(dpr, dpr);
+  const w = rect.width,
+    h = rect.height,
+    colors = LiftLogTheme.chartColors();
+  canvas.parentElement?.classList?.add("cardio-plot");
+  canvas.setAttribute?.("role", "img");
+  canvas.setAttribute?.("aria-describedby", "cardioChartUnit cardioChartHint");
+  canvas.setAttribute?.(
+    "aria-label",
+    `${ex.name}, ${name}, ${range.error || range.label}. ${points.length ? "Tap a point or use arrow keys and Enter for its value." : "No recorded " + name.toLowerCase() + " in this date range."}`,
+  );
+  updateChartInspection(canvas, []);
+  updateChartDataTable(
+    canvas,
+    `${ex.name} · ${name} · ${unit} · ${range.label}`,
+    points.map((s) => [
+      LiftLogDates.asDate(s.date).toLocaleDateString(),
+      s.value,
+    ]),
+  );
+  ctx.clearRect(0, 0, w, h);
+  if (!points.length) {
+    ctx.font = "14px -apple-system, sans-serif";
+    ctx.fillStyle = colors.ink;
+    ctx.textAlign = "center";
+    ctx.fillText(
+      range.error
+        ? "Check the date range above"
+        : `No recorded ${name.toLowerCase()} in this date range`,
+      w / 2,
+      h / 2,
+    );
+    return;
+  }
+  const axis = LiftLogChartMotion.axisTicks(points.map((s) => s.value));
+  ctx.font = "12px -apple-system, sans-serif";
+  const width = Math.max(
+    ...axis.labels.map(
+      (label) => ctx.measureText?.(label)?.width ?? label.length * 7,
+    ),
+  );
+  const padding = {
+    top: 28,
+    right: 20,
+    bottom: 40,
+    left: Math.max(40, Math.ceil(width) + 12),
+  };
+  const plot = LiftLogChartMotion.plotGeometry(w, h, padding),
+    px = (i) =>
+      padding.left +
+      (points.length === 1 ? 0.5 : i / (points.length - 1)) * plot.width,
+    py = (value) =>
+      padding.top +
+      plot.height -
+      ((value - axis.min) / (axis.max - axis.min)) * plot.height;
+  canvas.parentElement?.style?.setProperty(
+    "--chart-inspection-left",
+    `${padding.left + 8}px`,
+  );
+  ctx.fillStyle = colors.ink;
+  ctx.textAlign = "right";
+  axis.ticks.forEach((v, i) => {
+    const y = py(v);
+    ctx.fillText(axis.labels[i], padding.left - 8, y + 4);
+    ctx.strokeStyle = colors.grid;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padding.left, y);
+    ctx.lineTo(w - padding.right, y);
+    ctx.stroke();
+  });
+  ctx.textAlign = "center";
+  const labels = [],
+    step = Math.max(1, Math.floor(points.length / 5));
+  points.forEach((s, i) => {
+    if (i % step === 0 || i === points.length - 1) {
+      const d = LiftLogDates.asDate(s.date),
+        label =
+          points.length === 1
+            ? d.toLocaleDateString("en-GB", {
+                day: "numeric",
+                month: "short",
+                year: "numeric",
+              })
+            : `${d.getDate()}/${d.getMonth() + 1}`;
+      labels.push({
+        x: px(i),
+        label,
+        width: ctx.measureText?.(label)?.width ?? label.length * 6,
+      });
+    }
+  });
+  LiftLogChartMotion.spacedAxisLabels(labels).forEach((l) =>
+    ctx.fillText(l.label, l.x, h - padding.bottom + 20),
+  );
+  const stroke = document.body.classList.contains("theme-dark")
+    ? "#FFD54F"
+    : "#9E8431";
+  ctx.beginPath();
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = 3;
+  points.forEach((s, i) => {
+    if (i === 0) ctx.moveTo(px(i), py(s.value));
+    else ctx.lineTo(px(i), py(s.value));
+  });
+  ctx.stroke();
+  ctx.fillStyle = stroke;
+  ctx.strokeStyle = colors.outline;
+  ctx.lineWidth = 1.3;
+  points.forEach((s, i) => {
+    ctx.beginPath();
+    ctx.arc(px(i), py(s.value), 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  });
+  const exact = (v) =>
+    Number(v).toLocaleString(undefined, { maximumFractionDigits: 10 });
+  if (points.length === 1) {
+    ctx.fillStyle = colors.ink;
+    ctx.font = "600 12px -apple-system, sans-serif";
+    ctx.fillText(
+      `${exact(points[0].value)} ${unit}`,
+      px(0),
+      Math.max(16, py(points[0].value) - 14),
+    );
+  }
+  updateChartInspection(
+    canvas,
+    points.map((s, i) => ({
+      x: px(i),
+      y: py(s.value),
+      label: `${LiftLogDates.asDate(s.date).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })} · ${name}: ${exact(s.value)} ${unit}${s.partial ? " · partial total" : ""}`,
+    })),
+  );
+}
+
 // --- EXPORT / IMPORT ---
 const DATA_VERSION = 1;
 
 function csvCell(value) {
   let text = String(value ?? "");
   // Spreadsheet imports should treat free text as data, including leading '='.
-  if (/^[=+@\-]/.test(text)) text = "'" + text;
+  if (/^\s*[=+@\-]/.test(text)) text = "'" + text;
   return '"' + text.replace(/"/g, '""') + '"';
 }
+function csvNumber(value) {
+  const numeric = (typeof value === 'number' || typeof value === 'string') && String(value).trim() !== '';
+  return numeric && Number.isFinite(Number(value)) && Number(value) >= 0 ? Number(value) : null;
+}
+function csvDuration(session) {
+  const timed = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?$/.test(value);
+  if (!timed(session.start) || !timed(session.end)) return null;
+  const validDay = value => Number.isFinite(LiftLogDates.parseLocalDay(value.slice(0, 10)).getTime());
+  if (!validDay(session.start) || !validDay(session.end)) return null;
+  const start = LiftLogDates.asDate(session.start).getTime(), end = LiftLogDates.asDate(session.end).getTime();
+  return Number.isFinite(start) && Number.isFinite(end) && end >= start ? (end - start) / 60000 : null;
+}
+function csvMinutes(value) { return value === null ? '' : Math.round((value + Number.EPSILON) * 100) / 100; }
+function csvRoutine(session) {
+  const id = typeof session.templateId === 'string' ? session.templateId.trim() : '';
+  const saved = typeof session.templateName === 'string' ? session.templateName : '', name = saved.trim();
+  if (id) return {key: 'id:' + id, id, name: name ? saved : DB.templates?.[id]?.name || 'Saved routine'};
+  if (!name || name.toLowerCase() === 'freestyle') return {key: 'freestyle', id: '', name: 'Freestyle'};
+  return {key: 'name:' + name, id: '', name: saved};
+}
+function csvSetMetric(set, exercise) {
+  let type = ['strength', 'cardio'].includes(set.type) ? set.type : exercise?.type;
+  if (!type) {
+    if (set.r !== undefined || set.loadType !== undefined) type = 'strength';
+    else type = set.time !== undefined || set.dist !== undefined ? 'cardio' : '';
+  }
+  const completed = LiftLogDates.completedSets([set], {type}).length > 0;
+  const mode = type === 'strength' ? LiftLogExerciseLoad.resolveSetMode(set, exercise) : '';
+  let load = null;
+  if (type === 'strength') load = mode === 'external'
+    ? csvNumber(set.w) : LiftLogExerciseLoad.estimatedLoad({...set, loadType: mode});
+  const volume = completed && load !== null ? load * Number(set.r) : null;
+  return {type, completed, mode, volume: Number.isFinite(volume) ? Number(volume.toPrecision(15)) : null};
+}
 function exportCSV() {
-  const rows = [["Date", "Routine", "Exercise", "Set", "Weight (kg)", "Reps", "Time (minutes)", "Distance", "Distance unit", "Workout notes", "Exercise notes", "Load type", "Bodyweight snapshot (kg)", "Bodyweight snapshot date", "Estimated load (kg)"]];
-  DB.sessions.forEach(session => (session.order || []).forEach(exId => {
-    const ex = DB.exercises[exId];
-    (session.entries[exId] || []).forEach((set, index) => rows.push([
-      LiftLogDates.localDayKey(session.start), session.templateName || "Freestyle", ex?.name || "Unknown",
-      index + 1, set.w ?? "", set.r ?? "", set.time ?? "", set.dist ?? "",
-      ex?.type === "cardio" ? ex.cardioMetric || "km" : "", session.notes || "", session.exerciseNotes?.[exId] || set.note || "",
-      ex?.type === "cardio" ? "" : LiftLogExerciseLoad.resolveSetMode(set, ex), set.bodyweightKg ?? "", set.bodyweightDate ?? "",
-      ex?.type === "cardio" ? "" : LiftLogExerciseLoad.estimatedLoad(set) ?? ""
-    ]));
-  }));
-  rows.push([], ["Bodyweight date", "Weight (kg)"]);
-  DB.bodyweight.forEach(entry => rows.push([LiftLogDates.localDayKey(entry.date), entry.kg]));
-  return rows.map(row => row.map(csvCell).join(",")).join("\r\n");
+  const rows = [["Date", "Routine", "Exercise", "Set", "Weight (kg)", "Reps", "Time (minutes)", "Distance", "Distance unit", "Workout notes", "Exercise notes", "Load type", "Bodyweight snapshot (kg)", "Bodyweight snapshot date", "Estimated load (kg)",
+    "Workout ID", "Workout start", "Workout finish", "Workout duration (minutes)", "Routine ID", "Exercise ID", "Exercise type", "Muscle group", "Equipment", "Set completed", "Set volume (kg reps)", "Volume basis"]];
+  const workouts = [], routines = new Map();
+  (DB.sessions || []).forEach(session => {
+    const routine = csvRoutine(session), duration = csvDuration(session);
+    const totals = {sets: 0, reps: 0, missing: 0, external: 0, bodyweight: 0, assisted: 0, weighted: 0}, missing = new Set();
+    [...new Set([...(session.order || []), ...Object.keys(session.entries || {})])].forEach(exId => {
+      const ex = DB.exercises[exId], sets = session.entries?.[exId];
+      if (!Array.isArray(sets)) return;
+      sets.forEach((set, index) => {
+        if (!set || typeof set !== 'object') return;
+        const metric = csvSetMetric(set, ex);
+        if (metric.completed) {
+          totals.sets++;
+          if (metric.type === 'strength') {
+            totals.reps += Number(set.r);
+            if (metric.volume === null) { missing.add(metric.mode); totals.missing++; }
+            else totals[metric.mode] += metric.volume;
+          }
+        }
+        rows.push([LiftLogDates.localDayKey(session.start), routine.name, ex?.name || 'Unknown', index + 1,
+          set.w ?? '', set.r ?? '', set.time ?? '', set.dist ?? '',
+          metric.type === 'cardio' ? ex?.cardioMetric || (ex ? 'km' : '') : '',
+          session.notes || '', session.exerciseNotes?.[exId] || set.note || '',
+          metric.type === 'cardio' ? '' : metric.mode,
+          metric.type === 'cardio' ? '' : set.bodyweightKg ?? '',
+          metric.type === 'cardio' ? '' : set.bodyweightDate ?? '',
+          metric.type === 'cardio' ? '' : LiftLogExerciseLoad.estimatedLoad(set) ?? '',
+          session.id ?? '', session.start ?? '', session.end ?? '', csvMinutes(duration), routine.id, exId, metric.type, ex?.muscle ?? '', ex?.equip ?? '', metric.completed, metric.volume ?? '',
+          metric.type !== 'strength' ? '' : metric.mode === 'external' ? 'External weight × reps' : 'Estimated ' + metric.mode + ' load × reps (saved snapshot)']);
+      });
+    });
+    const estimatedMissing = ['bodyweight', 'assisted', 'weighted'].some(mode => missing.has(mode));
+    const estimated = estimatedMissing ? '' : Number((totals.bodyweight + totals.assisted + totals.weighted).toPrecision(15));
+    workouts.push([session.id ?? '', routine.key, routine.name, routine.id, session.start ?? '', session.end ?? '', csvMinutes(duration), totals.sets, totals.reps,
+      ...['external', 'bodyweight', 'assisted', 'weighted'].map(mode => missing.has(mode) ? '' : Number(totals[mode].toPrecision(15))), estimated,
+      totals.missing ? '' : Number((totals.external + totals.bodyweight + totals.assisted + totals.weighted).toPrecision(15)), totals.missing]);
+    if (!routines.has(routine.key)) {
+      routines.set(routine.key, {id: routine.id, name: routine.name, names: new Set(),
+        workouts: 0, measured: 0, minutes: 0, latest: -Infinity});
+    }
+    const rollup = routines.get(routine.key), started = LiftLogDates.asDate(session.start).getTime();
+    rollup.workouts++; rollup.names.add(routine.name);
+    if (started >= rollup.latest) { rollup.name = routine.name; rollup.latest = started; }
+    if (duration !== null) { rollup.measured++; rollup.minutes += duration; }
+  });
+  rows.push([], ['Workout ID', 'Routine group', 'Routine', 'Routine ID', 'Workout start', 'Workout finish', 'Workout duration (minutes)', 'Completed sets', 'Total strength reps', 'External volume (kg reps)',
+    'Estimated bodyweight volume (kg reps)', 'Estimated assisted volume (kg reps)', 'Estimated weighted volume (kg reps)', 'Estimated snapshot volume (kg reps)', 'Total volume (kg reps, includes estimates)', 'Strength sets missing volume load'], ...workouts);
+  rows.push([], ['Routine group', 'Routine', 'Routine ID', 'Workouts', 'Workouts with measured duration', 'Average workout duration (minutes)', 'Routine names recorded']);
+  routines.forEach((routine, key) => rows.push([key, routine.name, routine.id, routine.workouts, routine.measured, routine.measured ? csvMinutes(routine.minutes / routine.measured) : '', [...routine.names].join(' | ')]));
+  rows.push([], ['Bodyweight date', 'Weight (kg)']);
+  (DB.bodyweight || []).forEach(entry => rows.push([LiftLogDates.localDayKey(entry.date), entry.kg]));
+  return rows.map(row => row.map(csvCell).join(',')).join('\r\n');
 }
 $("#btnExportCSV").addEventListener("click", () => {
   const url = URL.createObjectURL(new Blob([exportCSV()], {type: "text/csv;charset=utf-8"}));
@@ -3490,11 +3979,12 @@ $("#btnNextBreakdown").addEventListener("click", () => {
 });
 
 // Startup waits for a validated, durable store before enabling editing.
-async function initializeApp() {
+async function initializeApp({discardPending = false} = {}) {
   // Editor choices are static and must also exist after recovering a corrupt store.
   populateSelects();
   try {
-    applySnapshot(await STORE.open(DEFAULT_DB));
+    const saved = await STORE.open(DEFAULT_DB);
+    applySnapshot(await STORE.recoverPendingDraft(saved, {discardPending}));
     loadSettings(); migrateExerciseCategories();
     let initialTab = "dashboard";
     try {
@@ -3648,7 +4138,7 @@ $("#btnRetrySave").addEventListener("click", async () => {
 });
 $("#btnReloadSaved").addEventListener("click", async () => {
   if (!await askConfirm("Load saved data?", "This replaces the edits in this window with the last successful save. Export recovery first if you want to keep unsaved edits.")) return;
-  if (!STORE_READY) { await initializeApp(); return; }
+  if (!STORE_READY) { await initializeApp({discardPending: true}); return; }
   await SAVE_QUEUE;
   await refreshSavedData(true);
 });

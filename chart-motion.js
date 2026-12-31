@@ -102,6 +102,54 @@
     const max = Math.max(min + step, Math.ceil(high / step) * step + step);
     return { min, max, step };
   }
+  function formatAxisValue(value, step = 1) {
+    if (!Number.isFinite(value)) return '';
+    const absolute = Math.abs(value);
+    const divisor = absolute >= 1e9 ? 1e9 : absolute >= 1e6 ? 1e6 : absolute >= 10000 ? 1000 : 1;
+    const suffix = divisor === 1e9 ? 'B' : divisor === 1e6 ? 'M' : divisor === 1000 ? 'K' : '';
+    const increment = Math.abs(step / divisor) || 1;
+    let precision = 0;
+    while (precision < 12) {
+      const scaled = increment * Math.pow(10, precision), rounded = Math.round(scaled);
+      if (rounded > 0 && Math.abs(scaled - rounded) <= 1e-8 * Math.max(1, scaled)) break;
+      precision++;
+    }
+    if (precision > 8 || absolute > 0 && absolute < 1e-8) {
+      // Keep enough significant figures to distinguish neighbouring tiny ticks.
+      const significant = Math.min(14, Math.max(1, Math.ceil(Math.log10(Math.max(1, absolute / Math.abs(step)))) + 2));
+      return value.toExponential(significant - 1).replace(/\.0+(?=e)/, '');
+    }
+    const rounded = Number((value / divisor).toFixed(precision));
+    return (Object.is(rounded, -0) ? 0 : rounded).toLocaleString(undefined, { maximumFractionDigits: precision }) + suffix;
+  }
+  function axisTicks(values, { zeroBaseline = false, maxTicks = 6, integer = false, minSpan } = {}) {
+    const numbers = values.filter(Number.isFinite);
+    const dataMin = numbers.length ? Math.min(...numbers) : 0;
+    const dataMax = numbers.length ? Math.max(...numbers) : 0;
+    const limit = clamp(Math.floor(maxTicks) || 6, 3, 8);
+    const minimum = Number.isFinite(minSpan) && minSpan > 0 ? minSpan : Math.max(Math.abs(dataMin), Math.abs(dataMax)) * .06;
+    const low = zeroBaseline ? Math.min(0, dataMin) : dataMin;
+    const high = zeroBaseline ? Math.max(0, dataMax) : dataMax;
+    const span = Math.max(high - low, minimum, integer ? 1 : high === 0 ? 1 : 1e-12);
+    function nextStep(raw) {
+      const magnitude = Math.pow(10, Math.floor(Math.log10(raw)));
+      const step = [1, 2, 2.5, 5, 10].find(number => number * magnitude >= raw) * magnitude;
+      return integer ? Math.max(1, Math.ceil(step)) : step;
+    }
+    let step = nextStep(span / Math.max(1, limit - 2)), min, max;
+    for (let attempt = 0; attempt < 30; attempt++) {
+      min = zeroBaseline ? Math.floor(low / step) * step : (Math.floor(low / step) - 1) * step;
+      if (dataMin >= 0) min = Math.max(0, min);
+      max = Math.max(min + step, (Math.ceil(high / step) + (zeroBaseline ? 0 : 1)) * step);
+      if (Math.round((max - min) / step) + 1 <= limit) break;
+      step = nextStep(step * 1.01);
+    }
+    const count = Math.max(1, Math.round((max - min) / step));
+    const ticks = Array.from({ length: count + 1 }, (_, index) => Number((min + index * step).toPrecision(14)));
+    min = ticks[0]; max = ticks[ticks.length - 1];
+    const format = value => formatAxisValue(value, step);
+    return { min, max, step, ticks, labels: ticks.map(format), format };
+  }
   function spacedAxisLabels(candidates, minGap = 12) {
     if (!candidates.length) return [];
     // Reserve the latest date first. A forced final label must never crowd a
@@ -118,5 +166,5 @@
     selected.push(last);
     return selected;
   }
-  return { createAnimator, viewport, anchoredZoom, plotGeometry, hitTest, niceRange, spacedAxisLabels };
+  return { createAnimator, viewport, anchoredZoom, plotGeometry, hitTest, niceRange, formatAxisValue, axisTicks, spacedAxisLabels };
 });

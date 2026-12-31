@@ -157,3 +157,12 @@ test('actual breakdown chart includes final-day logs and counts primary muscles 
     assert.ok(Object.values(chartData).every(values => Object.values(values).every(value => value === 0)));
   }
 });
+
+test('shared asDate and History editor retain a date-only local day without rewriting saved strings', () => {
+  const {execFileSync} = require('node:child_process');
+  const datesPath = require.resolve('../dates.js'), editorPath = require.resolve('../history-editor.js');
+  const script = `const d=require(${JSON.stringify(datesPath)}),e=require(${JSON.stringify(editorPath)}); const s={id:'day',start:'2026-10-01',end:'2026-10-01',entries:{}}; const draft=e.createDraft(s);process.stdout.write(JSON.stringify({day:d.localDayKey(d.asDate(s.start)),instant:d.localDayKey(d.asDate('2026-10-01T02:00Z')),field:draft.start,saved:e.applyDraft(draft).session}));`;
+  const result = JSON.parse(execFileSync(process.execPath, ['-e', script], {env: {...process.env, TZ: 'America/Los_Angeles'}, encoding: 'utf8'}));
+  assert.equal(result.day, '2026-10-01'); assert.equal(result.instant, '2026-09-30'); assert.equal(result.field, '2026-10-01T00:00');
+  assert.equal(result.saved.start, '2026-10-01'); assert.equal(result.saved.end, '2026-10-01');
+});
