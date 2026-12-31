@@ -15,11 +15,18 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 .btn-ghost { border-radius: 9px; }
 .quick-start-btn { padding: 22px 18px; font-size: 1.3rem; box-shadow: var(--shadow); border-radius: var(--radius); }
 .start-heading { margin: 3px 0 20px; }
-.routine-start-card { position: relative; width: 100%; display: grid; gap: 14px; text-align: left; padding: 20px; margin-bottom: 18px; background: var(--white); color: var(--black); border: var(--border); border-radius: var(--radius); box-shadow: var(--shadow); cursor: pointer; overflow: hidden; }
-.routine-start-card > strong { font-size: 1.2rem; text-transform: uppercase; font-weight: 900; line-height: 1.2; }
+.freestyle-card,.routine-option { width: 100%; margin-bottom: 16px; background: var(--white); color: var(--black); border: var(--border); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
+.routine-option { display: grid; grid-template-columns: minmax(0,1fr) auto; }
+.routine-start-card { position: relative; min-width: 0; display: grid; gap: 5px; text-align: left; padding: 16px 18px; cursor: pointer; }
+.routine-option button { background: transparent; color: inherit; border: 0; }
+.routine-option button:focus-visible { outline-offset: -5px; border-radius: 13px; }
+.routine-start-card > strong { font-size: 1.2rem; text-transform: uppercase; font-weight: 900; line-height: 1.2; overflow-wrap: anywhere; }
 .routine-start-card.is-pressing::before { content: ''; position: absolute; inset: 0 auto 0 0; width: 6px; background: var(--red); }
-.freestyle-card { gap: 6px; }
-.routine-exercises { display: grid; gap: 11px; }
+.routine-preview-toggle { display: grid; place-items: center; width: 60px; min-height: 44px; padding: 0; cursor: pointer; }
+.routine-preview-toggle .logger-symbol { width: 21px; height: 21px; }
+.routine-preview-toggle[aria-expanded="true"] .logger-symbol { transform: rotate(180deg); }
+.routine-preview-toggle:active { background: var(--gray); }
+.routine-exercises { grid-column: 1/-1; display: grid; gap: 11px; list-style: none; margin: 0 18px; padding: 15px 0 18px; border-top: 1px solid currentColor; overflow-wrap: anywhere; }
 .routine-exercise { display: flex; gap: 10px; align-items: center; font-weight: 650; font-size: .94rem; }
 .routine-exercise small { display: block; font-size: .73rem; color: #686868; font-weight: 500; margin-top: 2px; }
 .routine-exercise i,.muscle-label i { display: inline-block; width: 10px; height: 10px; border: 1px solid #1a1a1a; border-radius: 50%; background: var(--muscle-color); flex: 0 0 10px; }

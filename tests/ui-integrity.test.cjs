@@ -36,7 +36,6 @@ function harness(db) {
     LiftLogTheme: require('./helpers/theme-runtime.cjs')(), LiftLogUpdates: {notifySafe() {}}, DB: db, LiftLogDates: dates, LiftLogLogging: logging, LiftLogExerciseLoad: require('../exercise-load.js'), $, document: { createElement: element, querySelector: $, body: element() },
     LiftLogChartMotion: require('../chart-motion.js'), window: { devicePixelRatio: 1 }, _libraryFilter: 'All', _exerciseHistoryExpanded: false, MUSCLE_COLORS: {},
     getWeightUnit: () => db.user.useLbs ? 'lbs' : 'kg', convertWeight: value => db.user.useLbs ? Number((Number(value) * 2.20462).toFixed(1)) : Number(value),
-    findLastSessionWithExercise: id => logging.findLast(id, db.exercises[id], db.sessions),
     getLatestBodyweight: () => db.bodyweight.at(-1)?.kg,
     renderLibraryTabs() {}, renderTemplates() {}, drawBodyweightChart() {}, renderBodyweightEntries() {}, updateBodyweightUnitLabel() {},
     renderBreakdownChart() {}, updateChartInspection() {}, updateChartDataTable() {}, formatAxisValue: value => String(value)
@@ -52,7 +51,7 @@ function database() {
   return { user: { useLbs: false }, exercises: {}, sessions: [], bodyweight: [] };
 }
 
-test('exercise library treats imported muscle/metric/name strings as text and shows zero-weight sets', () => {
+test('exercise library escapes imported names and categories without rendering previous sessions', () => {
   const db = database();
   const attack = '<img src=x onerror="bad()">';
   db.exercises.pushup = { id: 'pushup', name: `Pushup ${attack}`, type: 'strength', muscle: attack };
@@ -66,8 +65,10 @@ test('exercise library treats imported muscle/metric/name strings as text and sh
   const output = h.html(h.$('#exerciseList'));
   assert.doesNotMatch(output, /<img/);
   assert.match(output, /&lt;img/);
-  assert.match(output, /0kg × 12/);
-  assert.match(output, /5\.5m \/ 1\.5&lt;img/);
+  assert.match(output, /Edit Pushup &lt;img/);
+  assert.match(output, /Cardio/);
+  assert.doesNotMatch(output, /ex-history|0kg × 12|5\.5m|No history yet/);
+  assert.equal(db.sessions[0].entries.pushup[0].w, 0);
 });
 
 test('stats selection refreshes names/additions and retains historical archived lifts and valid selection', () => {

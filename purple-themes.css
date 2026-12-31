@@ -59,7 +59,7 @@ body.theme-purple :is(.muted, .history-meta, .recent-log-muscles, .setting-hint,
 body.theme-purple input::placeholder,
 body.theme-purple textarea::placeholder { color: var(--purple-muted); opacity: 1; }
 
-body.theme-purple :is(.ex-history, .day-exercise, .ex-history-item, .bw-entry, .setting-row, .history-workout-body, .history-workout-actions, .simple-list li, .logger-footer, .he-set) { border-color: var(--purple-line); }
+body.theme-purple :is(.day-exercise, .ex-history-item, .bw-entry, .setting-row, .history-workout-body, .history-workout-actions, .simple-list li, .logger-footer, .he-set) { border-color: var(--purple-line); }
 body.theme-purple :is(.ex-item-card, .recent-log-item, .template-builder-item) { background: var(--purple-page); border-top-color: var(--purple-ink); border-right-color: var(--purple-ink); border-bottom-color: var(--purple-ink); }
 body.theme-purple .template-badge { background: var(--purple-surface); color: var(--purple-ink); border-color: var(--purple-ink); }
 body.theme-purple .set-tag { background: var(--purple-soft); color: var(--purple-ink); border-color: var(--purple-ink); }

@@ -84,18 +84,15 @@
     <section id="tab-workout" class="panel">
       <div id="activeWorkoutPanel" class="hidden">
         <div class="workout-heading"><h2 id="activeRoutineName">FREESTYLE</h2><span id="workoutProgress" class="muted small"></span></div>
-        <!-- Timer card - click anywhere to toggle timer display -->
         <div id="timerCard" class="neo-card bg-red text-white mb-4 timer-card">
           <div class="row">
-            <div id="btnToggleTimer" class="timer-toggle">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+            <button id="btnToggleTimer" class="timer-toggle" type="button" aria-label="Hide workout timer" aria-expanded="true" aria-controls="timerDisplay" aria-describedby="timerDisplay">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" aria-hidden="true">
                 <circle cx="12" cy="12" r="10"/>
                 <polyline points="12 6 12 12 16 14"/>
               </svg>
-            </div>
-            <div id="timerDisplay" class="timer-display">
-              <h2 id="workoutTimer">00:00</h2>
-            </div>
+              <span id="timerDisplay" class="timer-display" role="timer"><span id="workoutTimer">00:00</span></span>
+            </button>
             <button id="btnFinishWorkout" class="btn-white">FINISH</button>
           </div>
         </div>
