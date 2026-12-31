@@ -166,3 +166,30 @@ test('self-revocation sends a bearer token only to the protected endpoint and re
   assert.equal(await gym.unpairDevice(token,async()=>({ok:false,status:503})),false);
   assert.equal(await gym.unpairDevice(token,async()=>{throw Error('offline');}),false);
 });
+
+test('only deliberate Gyms visits and manual refreshes request an approval extension', () => {
+  const params = (...args) => Object.fromEntries(new URL(gym.requestURL(...args)).searchParams);
+  assert.deepEqual(params({...query,open:'1',refresh:'1'}),query);
+  assert.deepEqual(params(query,false,true),{...query,open:'1'});
+  assert.deepEqual(params(query,true,true),{...query,refresh:'1'});
+  assert.deepEqual(params(query,true),{...query,refresh:'1'});
+});
+
+test('a deliberate visit supersedes a pending background check and receives the server deadline', async () => {
+  const calls = [], deviceExpiresAt = iso(start + 230 * 24 * hour);
+  const manager = gym.createRequestManager({token, fetchImpl:async (url,options) => {
+    calls.push({url,signal:options.signal});
+    if (calls.length === 1) return new Promise(()=>{});
+    return {ok:true,json:async()=>({...raw,deviceExpiresAt})};
+  }});
+  const background = manager.request(query);
+  await Promise.resolve();
+  const active = manager.request(query,false,true);
+  assert.equal(manager.request(query),active);
+  await assert.rejects(background,{name:'AbortError'});
+  assert.equal((await active).deviceExpiresAt,deviceExpiresAt);
+  assert.equal(calls[0].signal.aborted,true);
+  assert.equal(calls.length,2);
+  assert.equal(calls[1].url,gym.requestURL(query,false,true));
+  assert.equal(gym.normalizeResponse({...raw,deviceExpiresAt:'invalid'},query).deviceExpiresAt,null);
+});

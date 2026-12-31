@@ -112,7 +112,11 @@ time to see how recent the count is.
 2. Share the code privately. It can be redeemed once within 10 minutes.
 3. In the browser or Home Screen app you actually use, open Gyms, paste the
    code and tap Approve Device. Never enter a membership PIN into LiftLog.
-4. Repeat for each separate browser profile. An approval lasts up to 180 days.
+4. Repeat for each separate browser profile. Approval starts at 180 days.
+   Opening Gyms or tapping refresh successfully keeps approval valid for at
+   least 60 more days. For example, use on day 170 extends access to day 230.
+   Automatic reads, workout logging and failed requests do not renew access.
+   After expiry, ask for another code.
    Safari and the iPhone Home Screen app can have separate storage.
 
 Use Remove Device Access to unpair without affecting workouts. The owner can

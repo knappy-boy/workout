@@ -51,15 +51,28 @@
     clearTimeout(expiryTimer);
     const left = Date.parse(device.expiresAt) - Date.now();
     if (left <= 0) { expire(device); return; }
-    // An explicit 180-day timeout would overflow the browser's signed timer range.
+    // Long timeouts would overflow the browser's signed timer range.
     expiryTimer = setTimeout(() => watchExpiry(device), Math.min(left, 86400000));
+  }
+  function updateDeadline(device, expiresAt) {
+    if (device !== current || !(Date.parse(expiresAt) > Date.parse(device.expiresAt))) return;
+    const saved = stored();
+    if (saved?.token !== device.token) return; // Another tab removed or replaced it.
+    // Always keep the later server-issued deadline across concurrent requests.
+    const newer = Date.parse(expiresAt) > Date.parse(saved.expiresAt);
+    device.expiresAt = newer ? expiresAt : saved.expiresAt;
+    if (newer) remember(device);
+    watchExpiry(device);
   }
   function leave() {
     version++;
     code.value = '';
     chart?.leave();
   }
-  async function sync() {
+  async function sync(event) {
+    // Restoring the last tab after an update, reconnecting and foregrounding
+    // may reload the chart. Only a deliberate tab click counts as a visit.
+    const opened = event?.type === 'click' && event.isTrusted && event.currentTarget?.dataset.tab === 'gyms';
     if (!visible()) { leave(); return; }
     const request = ++version;
     const online = navigator.onLine !== false;
@@ -109,11 +122,12 @@
     if (!saved) return;
     if (!chart) {
       const device = current = saved;
-      chart = api.create({root, token: device.token, onUnauthorized: () => expire(device)});
+      chart = api.create({root, token: device.token, onUnauthorized: () => expire(device),
+        onApproval: expiresAt => updateDeadline(device, expiresAt)});
       watchExpiry(device);
     }
     status.textContent = sessionOnly ? 'Access is temporary because this browser cannot save the approval.' : '';
-    await chart?.enter();
+    await chart?.enter(opened);
   }
 
   form.addEventListener('submit', async event => {
@@ -156,6 +170,11 @@
   window.addEventListener('storage', event => {
     if (event.key !== key && event.key !== null) return;
     sessionOnly = null;
+    const saved = stored();
+    if (current && saved?.token === current.token && api.approvedDevice(saved)) {
+      updateDeadline(current, saved.expiresAt);
+      return;
+    }
     dispose();
     status.textContent = '';
     code.value = '';

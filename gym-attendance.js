@@ -127,6 +127,7 @@
     const period = {start, end, bucketMinutes};
     const observedAt = instant(raw.current?.observedAt);
     return {gym: raw.gym, period,
+      deviceExpiresAt: Number.isFinite(instant(raw.deviceExpiresAt)) ? raw.deviceExpiresAt : null,
       current: {people: validPeople(raw.current?.people) ? raw.current.people : null,
         observedAt: Number.isFinite(observedAt) ? observedAt : null,
         timestampKind: raw.current?.timestampKind === 'checked' ? 'checked' : 'source',
@@ -165,12 +166,13 @@
     if (item.kind === 'gap') return `${label} · ${item.future ? 'No prediction available' : 'No recorded data'}`;
     return `${label} · ${item.kind === 'predicted' ? 'Predicted' : 'Recorded'} · ${item.kind === 'predicted' ? 'about ' : ''}${Math.round(item.people)} people`;
   }
-  function requestURL(query, force = false) {
+  function requestURL(query, force = false, opened = false) {
     if (!Object.hasOwn(GYMS, query.gym) || !['day','week'].includes(query.view)) throw new Error('Invalid attendance query');
     parseDay(query.date);
     const url = new URL(GATEWAY + '/attendance');
     url.searchParams.set('gym', query.gym); url.searchParams.set('view', query.view); url.searchParams.set('date', query.date);
     if (force) url.searchParams.set('refresh', '1');
+    else if (opened) url.searchParams.set('open', '1');
     return url.toString();
   }
   function abortError() { const error = new Error('Attendance request cancelled'); error.name = 'AbortError'; return error; }
@@ -181,12 +183,13 @@
       const task = pending; pending = null;
       task.controller?.abort(); task.reject(abortError()); clearTimeout(task.timer);
     }
-    function request(query, force = false) {
+    function request(query, force = false, opened = false) {
       if (!validToken(token)) return Promise.reject(Object.assign(new Error('Device approval required'), {status: 401}));
       const key = `${query.gym}/${query.view}/${query.date}`;
-      if (pending?.key === key) return pending.promise;
+      const deliberate = force || opened;
+      if (pending?.key === key && (pending.deliberate || !deliberate)) return pending.promise;
       cancel();
-      const task = {key, controller: typeof AbortController === 'function' ? new AbortController() : null};
+      const task = {key, deliberate, controller: typeof AbortController === 'function' ? new AbortController() : null};
       const stopped = new Promise((_, reject) => { task.reject = reject; });
       pending = task;
       task.timer = setTimeout(() => {
@@ -194,7 +197,7 @@
         task.reject(error); task.controller?.abort();
       }, timeoutMs);
       const headers = {Accept: 'application/json', Authorization: 'Bearer ' + token};
-      task.promise = Promise.race([stopped, Promise.resolve().then(() => fetchImpl(requestURL(query, force), {
+      task.promise = Promise.race([stopped, Promise.resolve().then(() => fetchImpl(requestURL(query, force, opened), {
         ...requestOptions, method: 'GET', headers, signal: task.controller?.signal
       })).then(response => {
         if (!response.ok) { const error = new Error('Attendance is unavailable'); error.status = response.status; throw error; }
@@ -208,7 +211,7 @@
   }
 
   let instanceSequence = 0;
-  function create({root, token, onUnauthorized, fetchImpl, now = () => Date.now()} = {}) {
+  function create({root, token, onUnauthorized, onApproval, fetchImpl, now = () => Date.now()} = {}) {
     if (!root?.ownerDocument) throw new Error('Attendance requires a root element');
     const doc = root.ownerDocument, win = doc.defaultView || globalThis;
     const getNow = () => { const value = now(); return value instanceof Date ? value.getTime() : Number(value); };
@@ -404,7 +407,7 @@
         ctx.fillStyle = c.muted; ctx.textAlign = 'center'; ctx.fillText('Now', clamp(x(nowTime), plot.left + 14, width - 20), plot.top - 7);
       }
     }
-    async function load(force = false) {
+    async function load(force = false, opened = false) {
       if (state.destroyed || !state.active || !fetcher) { render(); return; }
       if (win.navigator?.onLine === false) {
         state.error = 'You’re offline. Attendance needs an internet connection.';
@@ -414,8 +417,9 @@
       const version = ++state.version, requested = query();
       state.loading = true; state.error = ''; render();
       try {
-        const data = await requests.request(requested, force);
+        const data = await requests.request(requested, force, opened);
         if (state.destroyed || !state.active || version !== state.version) return;
+        if (data.deviceExpiresAt) onApproval?.(data.deviceExpiresAt);
         state.data = data;
         if (state.selected !== null && (state.selected < data.period.start || state.selected >= data.period.end)) state.selected = null;
       } catch (error) {
@@ -499,7 +503,7 @@
     resize?.observe(canvas.parentElement);
     render();
     return {
-      enter() {
+      enter(opened = false) {
         if (state.destroyed) return Promise.resolve();
         state.active = true;
         const today = dayKey(getNow());
@@ -509,7 +513,7 @@
           state.selected = null;
         }
         state.today = today;
-        render(); return load();
+        render(); return load(false, opened);
       },
       leave() {
         win.clearTimeout(ageTimer);
