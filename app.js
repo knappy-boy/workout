@@ -138,6 +138,7 @@ async function flushSaves() {
 }
 function hasOpenEditor() {
   return Boolean(document.querySelector(".overlay:not(.hidden), dialog[open]")) ||
+    Boolean(document.querySelector("#pairAttendanceForm[aria-busy=true]")) ||
     Boolean(document.activeElement && document.activeElement.matches("input, textarea, select") && document.activeElement.value);
 }
 function canUpdate() { return STORE_READY && !STORAGE_ERROR && !PENDING_SAVES && !ACTIVE_SESSION && !FINISHING && !STARTING && !COMMITTING && !hasOpenEditor(); }
@@ -3990,7 +3991,7 @@ async function initializeApp({discardPending = false} = {}) {
     try {
       const returnTab = sessionStorage.getItem("liftlog_update_tab");
       sessionStorage.removeItem("liftlog_update_tab");
-      if (["dashboard", "workout", "exercises", "history", "stats", "settings"].includes(returnTab)) initialTab = returnTab;
+      if (["dashboard", "workout", "exercises", "history", "stats", "gyms", "settings"].includes(returnTab)) initialTab = returnTab;
     } catch (_) {}
     $(`.tab[data-tab='${initialTab}']`).click();
     updateOfflineStatus();

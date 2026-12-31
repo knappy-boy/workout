@@ -96,3 +96,50 @@ Routine means use only measured intervals, averaging raw durations before roundi
 to at most two decimal places. Zero duration is included. Stable routine IDs group
 renames together. Legacy name-only workouts stay separate and unlabelled/Freestyle
 workouts share their own group. Missing IDs/timestamps are not invented.
+
+## Gyms
+
+The Gyms tab displays attendance at Greenwich and Greenwich Movement for
+approved devices only. Workouts remain usable without pairing or an internet
+connection. When paired, opening the tab, returning to it, reconnecting or
+pressing refresh requests a snapshot. Check the observation or last-check
+time to see how recent the count is.
+
+### Approve a device
+
+1. The owner opens Account → Devices on the private attendance Site, labels
+   the intended device and selects Create Code.
+2. Share the code privately. It can be redeemed once within 10 minutes.
+3. In the browser or Home Screen app you actually use, open Gyms, paste the
+   code and tap Approve Device. Never enter a membership PIN into LiftLog.
+4. Repeat for each separate browser profile. Approval starts at 180 days.
+   Opening Gyms or tapping refresh successfully keeps approval valid for at
+   least 60 more days. For example, use on day 170 extends access to day 230.
+   Automatic reads, workout logging and failed requests do not renew access.
+   After expiry, ask for another code.
+   Safari and the iPhone Home Screen app can have separate storage.
+
+Use Remove Device Access to unpair without affecting workouts. The owner can
+also revoke a lost device from Account → Devices. If unpairing during an
+outage, revoke the device on the owner Site too. Revocation blocks subsequent
+reads. An already displayed reading can remain visible until the next check.
+
+### Privacy and chart behaviour
+
+The gateway verifies the one-time code and issues a revocable bearer token.
+Only this attendance credential and its expiry are saved in a separate
+browser storage entry. A browser that disallows persistent storage may need
+a new code on the next visit. Treat the browser profile as trusted. Scripts
+running on the same Pages origin can access its storage. Keep other projects
+on that origin trusted too. Codes, tokens, secrets and real counts do not
+belong in source control, URLs, workout backups, CSV files or offline caches.
+
+The chart uses London time. The solid line shows recorded hourly observations
+and the dashed line shows available predictions. Missing samples create gaps.
+Drag to inspect or use the arrow keys, Home, End and Escape. A data table is
+available to screen readers.
+
+Before releasing, verify the protected gateway from the Pages origin. An
+unapproved request must return 401 and a paired browser must be able to read
+both gyms. Test single use, expiry and revocation. These client files do not
+enable collection schedules or change Site access.

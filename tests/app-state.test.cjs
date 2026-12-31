@@ -20,6 +20,7 @@ async function harness() {
   await other.open();
   const nodes = new Map();
   const dom = {editorOpen: false, activeElement: null, body: {className: ''}, querySelector(selector) {
+    if (selector === '#pairAttendanceForm[aria-busy=true]') return this.pairing ? {} : null;
     if (selector === '.overlay:not(.hidden), dialog[open]') return this.editorOpen ? {} : null;
     if (!nodes.has(selector)) nodes.set(selector, {textContent: '', hidden: false, inert: false, value: '', dataset: {tab: 'dashboard'}, events: {}, addEventListener(type, fn) { this.events[type] = fn; }, click() { if (this.events.click) return this.events.click(); }});
     return nodes.get(selector);
@@ -122,6 +123,8 @@ test('update safety immediately blocks queued writes, open editors, active worko
   assert.equal(h.state.canUpdate(), true);
   h.dom.editorOpen = true; assert.equal(h.state.canUpdate(), false);
   h.dom.editorOpen = false;
+  h.dom.pairing = true; assert.equal(h.state.canUpdate(), false);
+  h.dom.pairing = false; assert.equal(h.state.canUpdate(), true);
   h.dom.activeElement = {value: 'typing', matches: () => true}; assert.equal(h.state.canUpdate(), false);
   h.dom.activeElement = null;
   vm.runInContext('COMMITTING = true;', h.context); assert.equal(h.state.canUpdate(), false);

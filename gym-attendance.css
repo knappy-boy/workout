@@ -1,0 +1,69 @@
+/* Attendance follows LiftLog's shared light, dark and Lilac Paper tokens. */
+.gym-attendance{--ga-muted:#686868;--ga-grid:#e6e6e6;color:var(--black,#1a1a1a);padding:4px 0 12px;min-width:0}
+.theme-dark .gym-attendance{--ga-muted:#bbb;--ga-grid:#444}
+.theme-purple .gym-attendance{--ga-muted:var(--purple-muted);--ga-grid:var(--purple-grid)}
+.gym-attendance button,.gym-attendance input{font:inherit;color:inherit}
+.gym-attendance button{cursor:pointer;touch-action:manipulation}
+.gym-attendance button:disabled{cursor:default;opacity:.5}
+.gym-attendance :is(button,input,canvas):focus-visible{outline:3px solid var(--red,#ff3333);outline-offset:4px}
+.ga-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0 3px 19px 0}
+.ga-heading h2{font-size:clamp(21px,5.7vw,29px);line-height:1.1;font-weight:900;letter-spacing:-.8px}
+.ga-refresh{display:grid;place-items:center;width:47px;min-width:47px;height:47px;padding:10px;border:2px solid var(--black);border-radius:12px;background:var(--red);box-shadow:3px 3px 0 var(--black)}
+.ga-refresh img{display:block;width:25px;height:25px;filter:brightness(0) invert(1)}
+.ga-refresh[aria-busy=true] img{animation:ga-refresh-spin 1.1s linear infinite}
+.ga-gyms,.ga-views{display:flex;gap:4px;padding:4px;border:2px solid var(--black);border-radius:999px;background:transparent;min-width:0}
+.ga-gyms{margin:0 0 24px}
+.ga-gyms button,.ga-views button{flex:1;min-width:0;min-height:42px;padding:8px 12px;border:0;border-radius:999px;background:transparent;font-size:14px;font-weight:800}
+.ga-gyms button[aria-pressed=true],.ga-views button[aria-pressed=true]{background:var(--red);color:#111}
+.theme-purple :is(.ga-gyms,.ga-views) button[aria-pressed=true]{color:var(--purple-on-accent)}
+.ga-current{margin:0 0 23px}
+.ga-gym-name{font-size:clamp(27px,7.2vw,39px);line-height:1.1;letter-spacing:-1px;margin:0 0 5px;font-weight:950;overflow-wrap:anywhere}
+.ga-count{margin:0;color:var(--red);text-transform:uppercase;font-size:clamp(27px,7.1vw,39px);font-weight:950;letter-spacing:-1px;line-height:1.12}
+.ga-updated{font-size:14px;color:var(--ga-muted);line-height:1.5;margin:7px 0 0}
+.ga-chart-card{background:var(--white,#fff);border:2px solid var(--black);border-radius:15px;box-shadow:4px 4px 0 var(--black);padding:13px 11px 16px;margin-right:4px;overflow:hidden}
+.theme-dark .ga-chart-card{box-shadow:4px 4px 0 #444}
+.ga-toolbar{display:flex;align-items:center;justify-content:space-between;gap:11px;margin-bottom:12px}
+.ga-date-nav{display:flex;align-items:center;gap:7px;flex:1;min-width:0}
+.ga-prev,.ga-next{display:grid;place-items:center;width:36px;min-width:36px;min-height:44px;background:transparent;border:0;padding:8px;border-radius:99px}
+.ga-prev img,.ga-next img{display:block;width:20px;height:20px}
+.theme-dark :is(.ga-prev,.ga-next) img{filter:invert(1)}
+.ga-date-label{position:relative;display:grid;align-content:center;flex:1;min-width:0;min-height:44px;text-align:center;cursor:pointer;line-height:1.1}
+.ga-period-label{text-transform:uppercase;font-size:clamp(14px,4vw,20px);font-weight:900;letter-spacing:-.5px;overflow-wrap:anywhere}
+.ga-date{position:absolute;inset:0;width:100%;min-width:0;height:100%;opacity:0;cursor:pointer;padding:0;border:0}
+.ga-date-label:focus-within{outline:3px solid var(--red);outline-offset:2px;border-radius:8px}
+.ga-views{flex:0 0 122px;padding:3px;gap:2px}
+.ga-views button{min-height:36px;font-size:12px;padding:6px 8px}
+.ga-status{font-size:12px;line-height:1.5;margin:0 3px 9px;color:var(--ga-muted)}
+.ga-status:empty{display:none}
+.ga-status.ga-error{color:var(--purple-danger,#b51d1d)}
+.theme-dark .ga-status.ga-error{color:#ffaaaa}
+.ga-plot{position:relative;min-width:0;height:280px;touch-action:pan-y pinch-zoom}
+.ga-canvas{display:block;width:100%;height:100%;touch-action:pan-y pinch-zoom;user-select:none;-webkit-user-select:none;cursor:crosshair;border-radius:7px}
+.ga-empty{position:absolute;left:45px;right:14px;top:40%;margin:0;text-align:center;font-size:13px;line-height:1.5;padding:12px;background:var(--white);color:var(--ga-muted);pointer-events:none}
+.ga-empty[hidden],.ga-readout[hidden],.ga-range-key-label[hidden]{display:none!important}
+.ga-readout{position:absolute;top:29px;right:9px;left:auto;max-width:calc(100% - 56px);padding:8px 10px;border-radius:9px;background:var(--black);color:var(--white);font-size:12px;font-weight:750;line-height:1.5;font-variant-numeric:tabular-nums;pointer-events:none;box-shadow:2px 2px 0 #0002;z-index:1}
+.ga-legend{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:11px 9px;margin:16px 2px 0;font-size:11px;color:var(--black)}
+.ga-legend>span{display:flex;align-items:center;gap:7px;white-space:nowrap}
+.ga-legend i{display:block;width:29px;flex:0 0 29px}
+.ga-recorded-key{height:0;border-top:3px solid var(--red);position:relative}
+.ga-recorded-key:after{content:"";position:absolute;left:10px;top:-6px;width:9px;height:9px;background:var(--white);border:2px solid var(--red);border-radius:50%}
+.ga-predicted-key{height:0;border-top:3px dashed var(--black)}
+.ga-range-key{height:16px;border-radius:4px;background:color-mix(in srgb,var(--red) 16%,transparent)}
+.ga-sr-only{position:absolute!important;width:1px!important;height:1px!important;max-width:1px!important;max-height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;clip-path:inset(50%)!important;white-space:nowrap!important;border:0!important;contain:layout paint}
+@keyframes ga-refresh-spin{to{transform:rotate(360deg)}}
+@media(min-width:480px){.ga-chart-card{padding:17px 16px 20px}.ga-plot{height:325px}.ga-views{flex-basis:145px}.ga-legend{font-size:12px}.ga-date-nav{gap:12px}}
+@media(max-width:350px){.ga-toolbar{gap:4px}.ga-date-nav{gap:1px}.ga-prev,.ga-next{width:28px;min-width:28px;padding:4px}.ga-views{flex-basis:108px}.ga-plot{height:255px}.ga-legend{font-size:10px}.ga-legend i{width:22px;flex-basis:22px}}
+@media(prefers-reduced-motion:reduce){.ga-refresh[aria-busy=true] img{animation:none}}
+@media(forced-colors:active){.ga-range-key{background:Canvas;border:1px solid CanvasText}.ga-refresh img,.ga-prev img,.ga-next img{filter:none}}
+
+#tab-gyms .ga-plot {box-sizing:content-box; padding-top:50px}
+#tab-gyms .ga-readout {top:0; left:0; right:0; max-width:none; text-align:center; line-height:16px; padding:7px 6px}
+#tab-gyms .ga-plot:has(.ga-readout[hidden]):has(.ga-empty[hidden])::before {content:"Drag across the chart to inspect an hour";position:absolute;top:10px;left:0;right:0;text-align:center;color:var(--ga-muted);font-size:12px}
+
+#pairAttendanceForm {display:grid; gap:14px; min-width:0}
+#pairAttendanceForm p, #pairStatus {margin:0; line-height:1.5}
+#pairAttendanceForm label {font-weight:800; margin-top:4px}
+#attendanceCode {font-size:16px; min-width:0; -webkit-text-security:disc}
+#pairAttendanceForm button, #forgetAttendance {min-height:46px}
+#pairStatus:not(:empty) {margin:12px 0; font-weight:700}
+#forgetAttendance {margin:12px 0 24px; font-size:13px}
