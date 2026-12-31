@@ -1,0 +1,120 @@
+# Runs on standard GitHub-hosted runners with a job-scoped identity.
+# No repository checkout, stored credentials, external actions or AI calls.
+# Pause under Actions > Collect attendance > Disable workflow.
+name: Collect attendance
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 * * * *'
+
+permissions: {}
+
+concurrency:
+  group: liftlog-attendance-collector
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    if: >-
+      github.repository == 'knappy-boy/workout' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      id-token: write
+    steps:
+      - name: Collect both gyms using a short-lived GitHub identity
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          AUDIENCE = 'https://liftlog-attendance-api.biltong.chatgpt.site/collector'
+          COLLECT_URL = 'https://liftlog-attendance-api.biltong.chatgpt.site/api/collect-hourly'
+
+          class SafeFailure(Exception):
+              def __init__(self, message):
+                  self.public_message = message
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, request, response, code, message, headers, new_url):
+                  return None
+
+          opener = urllib.request.build_opener(NoRedirect)
+
+          def read(request, timeout, limit, stage):
+              try:
+                  with opener.open(request, timeout=timeout) as response:
+                      if response.status != 200:
+                          raise SafeFailure(stage + ' failed: HTTP ' + str(response.status))
+                      body = response.read(limit + 1)
+                      if len(body) > limit:
+                          raise SafeFailure(stage + ' failed: invalid response')
+                      return body
+              except urllib.error.HTTPError as error:
+                  # Never print the exception, URL, response body or authorization.
+                  raise SafeFailure(stage + ' failed: HTTP ' + str(error.code)) from None
+              except SafeFailure:
+                  raise
+              except Exception:
+                  raise SafeFailure(stage + ' failed: transport error') from None
+
+          def main():
+              request_url = os.environ.get('ACTIONS_ID_TOKEN_REQUEST_URL', '')
+              request_credential = os.environ.get('ACTIONS_ID_TOKEN_REQUEST_TOKEN', '')
+              parsed = urllib.parse.urlsplit(request_url)
+              host = parsed.hostname or ''
+              if (not request_credential or parsed.scheme != 'https'
+                      or not host.endswith('.actions.githubusercontent.com')
+                      or parsed.port not in (None, 443) or parsed.username or parsed.password
+                      or parsed.fragment):
+                  raise SafeFailure('GitHub identity request is unavailable')
+              query = [(key, value) for key, value in urllib.parse.parse_qsl(parsed.query)
+                       if key != 'audience']
+              query.append(('audience', AUDIENCE))
+              request_url = urllib.parse.urlunsplit(parsed._replace(query=urllib.parse.urlencode(query)))
+              identity_request = urllib.request.Request(request_url, headers={
+                  'Authorization': 'Bearer ' + request_credential,
+                  'Accept': 'application/json',
+              }, method='GET')
+              identity_body = read(identity_request, 10, 16384, 'GitHub identity request')
+              try:
+                  token = json.loads(identity_body)['value']
+                  if (not isinstance(token, str) or len(token) > 12288
+                          or not re.fullmatch(r'[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+', token)):
+                      raise ValueError()
+              except Exception:
+                  raise SafeFailure('GitHub identity request failed: invalid response') from None
+              collect_request = urllib.request.Request(COLLECT_URL, data=b'{}', headers={
+                  'Authorization': 'Bearer ' + token,
+                  'Content-Type': 'application/json',
+                  'Accept': 'application/json',
+              }, method='POST')
+              result_body = read(collect_request, 55, 256, 'Collection')
+              try:
+                  result = json.loads(result_body)
+                  valid = isinstance(result, dict) and set(result) == {'ok'} and result['ok'] is True
+              except Exception:
+                  valid = False
+              if not valid:
+                  raise SafeFailure('Collection failed: invalid response')
+              print('Collection succeeded.')
+
+          try:
+              main()
+          except SafeFailure as error:
+              print(error.public_message, file=sys.stderr)
+              sys.exit(1)
+          except BaseException:
+              # Includes malformed runtime configuration; no traceback or raw exception.
+              print('Collection failed: workflow runtime error', file=sys.stderr)
+              sys.exit(1)
+          PY
