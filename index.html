@@ -22,6 +22,7 @@
   <link rel="stylesheet" href="logger-polish.css">
   <link rel="stylesheet" href="sliding-controls.css">
   <link rel="stylesheet" href="purple-themes.css">
+  <link rel="stylesheet" href="approved-ui.css">
 </head>
 <body class="theme-light">
   <div class="save-strip"><span id="saveStatus" role="status" aria-live="polite">Opening your saved data…</span><span id="updateStatus" role="status" hidden></span></div>
@@ -168,15 +169,17 @@
             <button class="bw-period-tab" data-period="all">All</button>
           </div>
         </div>
+        <div id="bwChartCaption" class="bw-chart-caption"><span id="bwChartMeasure"></span><span id="bwChartHint" class="muted"></span><button id="bwResetZoom" type="button" class="chart-reset" hidden>Reset zoom</button></div>
         <div class="chart-container bw-chart-container">
           <canvas id="bwChart" aria-describedby="bwChartHelp"></canvas>
         </div>
         <div id="bwChartHelp" class="bw-zoom-hint chart-sr-only">Pinch or scroll to zoom • Drag to pan</div>
         <div class="row mt-2">
-          <input id="bwInput" type="number" step="0.1" inputmode="decimal" placeholder="Weight" autocomplete="off">
+          <input id="bwInput" type="number" step="0.1" inputmode="decimal" placeholder="Weight" autocomplete="off" aria-label="Body weight" aria-describedby="bwUnitLabel bwInputError">
           <span id="bwUnitLabel" class="unit-label">kg</span>
           <button id="btnLogBW" class="btn-black">LOG</button>
         </div>
+        <p id="bwInputError" class="small" role="alert" hidden></p>
         <div id="bwEntries" class="bw-entries mt-2"></div>
       </div>
 
@@ -208,6 +211,7 @@
           </div>
           <p id="progressRangeStatus" class="progress-range-status" aria-live="polite">All time</p>
         </div>
+        <div id="cardioChartCaption" class="cardio-chart-caption" hidden><span id="cardioChartUnit"></span><span id="cardioChartHint" class="muted"></span></div>
         <div class="chart-container large">
           <canvas id="progChart"></canvas>
         </div>
@@ -457,6 +461,11 @@
   </div>
 
   </div>
+  <dialog id="logExerciseHistoryDialog" class="logger-routine-history" aria-labelledby="logExerciseHistoryTitle">
+    <header><h2 id="logExerciseHistoryTitle" tabindex="-1">Exercise history</h2><button id="btnCloseLogExerciseHistory" type="button" aria-label="Close exercise history">×</button></header>
+    <p class="logger-history-help">Latest completed sets in each routine</p>
+    <div id="logExerciseHistoryList"></div>
+  </dialog>
   <dialog id="appDialog" aria-labelledby="dialogTitle" aria-describedby="dialogMessage">
     <h3 id="dialogTitle"></h3><p id="dialogMessage"></p>
     <input id="dialogInput" class="neo-input full" aria-label="Confirmation text" hidden>

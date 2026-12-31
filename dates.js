@@ -11,7 +11,9 @@
   function parseLocalDay(value) {
     if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return new Date(NaN);
     const [year, month, day] = value.split("-").map(Number);
-    const date = new Date(year, month - 1, day);
+    const date = new Date(0);
+    date.setFullYear(year, month - 1, day);
+    date.setHours(0, 0, 0, 0);
     return date.getFullYear() === year && date.getMonth() === month - 1 && date.getDate() === day
       ? date : new Date(NaN);
   }
@@ -123,5 +125,5 @@
     return ids.filter(id => completedSets(entries[id], exercises[id]).length > 0);
   }
 
-  return { localDayKey, parseLocalDay, periodInfo, inPeriod, progressRange, inProgressRange, breakdownIndex, completedSets, completedExerciseIds };
+  return { asDate, localDayKey, parseLocalDay, periodInfo, inPeriod, progressRange, inProgressRange, breakdownIndex, completedSets, completedExerciseIds };
 });

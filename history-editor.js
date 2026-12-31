@@ -1,8 +1,8 @@
 /* Completed-workout editor. Drafts stay separate until the caller commits them. */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./logging.js'), require('./exercise-load.js'));
-  else root.LiftLogHistoryEditor = factory(root.LiftLogLogging, root.LiftLogExerciseLoad);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (logging, loads) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./logging.js'), require('./exercise-load.js'), require('./dates.js'));
+  else root.LiftLogHistoryEditor = factory(root.LiftLogLogging, root.LiftLogExerciseLoad, root.LiftLogDates);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (logging, loads, dates) {
   'use strict';
   const clone = value => value === undefined ? undefined : JSON.parse(JSON.stringify(value));
   const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
@@ -15,7 +15,7 @@
     return keys.length === Object.keys(b).length && keys.every(key => own(b, key) && equal(a[key], b[key]));
   }
   function localDateTime(value) {
-    const date = new Date(value);
+    const date = dates.asDate(value);
     if (!Number.isFinite(date.getTime())) return '';
     const pad = value => String(value).padStart(2, '0');
     return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
@@ -82,7 +82,7 @@
     const entries = baseline.entries || {};
     const order = [...new Set([...(baseline.order || []), ...Object.keys(entries), ...Object.keys(baseline.exerciseNotes || {})])];
     if (order.some(id => !validId(id))) throw new Error('This workout contains an invalid exercise reference.');
-    const duration = baseline.end ? (Date.parse(baseline.end) - Date.parse(baseline.start)) / 60000 : NaN;
+    const duration = baseline.end ? (dates.asDate(baseline.end) - dates.asDate(baseline.start)) / 60000 : NaN;
     const draft = { baseline, unit: unit === 'lbs' ? 'lbs' : 'kg', start: localDateTime(baseline.start), durationMinutes: Number.isFinite(duration) && duration >= 0 ? String(Math.round(duration)) : '', notes: text(baseline.notes), order, items: {} };
     order.forEach(id => { draft.items[id] = makeItem(id, descriptor(id, exercises, entries[id]), entries[id] || [], baseline.exerciseNotes?.[id], draft.unit); });
     draft.initial = clone(editable(draft));
@@ -117,7 +117,7 @@
     if (!validId(next?.id) || !Array.isArray(draft.order) || new Set(draft.order).size !== draft.order.length || draft.order.some(id => !validId(id) || !draft.items[id])) return failure('The exercise list is invalid.', 'order');
     const startChanged = draft.start !== draft.initial.start;
     const durationChanged = draft.durationMinutes !== draft.initial.durationMinutes;
-    let startMs = Date.parse(next.start);
+    let startMs = dates.asDate(next.start).getTime();
     if (startChanged) {
       startMs = parseLocalDateTime(draft.start);
       if (!Number.isFinite(startMs)) return failure('Choose a valid workout start date and time.', 'start');
@@ -131,7 +131,7 @@
       if (!Number.isFinite(new Date(endMs).getTime())) return failure('That duration is too large.', 'duration');
       next.end = new Date(endMs).toISOString();
     } else if (startChanged && draft.baseline.end != null) {
-      const durationMs = Date.parse(draft.baseline.end) - Date.parse(draft.baseline.start);
+      const durationMs = dates.asDate(draft.baseline.end) - dates.asDate(draft.baseline.start);
       const endMs = startMs + durationMs;
       if (!Number.isFinite(durationMs) || durationMs < 0 || !Number.isFinite(new Date(endMs).getTime())) return failure('Enter a valid duration for this workout.', 'duration');
       next.end = new Date(endMs).toISOString();

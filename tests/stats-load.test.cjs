@@ -202,3 +202,44 @@ test('changing recorded load type in an empty custom range retains the measure w
   h.$('#progressRange').dataset.period = 'all'; h.draw();
   assert.deepEqual(Array.from(h.table().rows, row => row[1]), [25, 20]);
 });
+
+test('cardio Time and Distance use recorded exercise units and omit missing measures without mutating history', () => {
+  const db = database({ type: 'cardio', cardioMetric: 'floors' }, [
+      [{ time: '20', dist: '3.26' }],
+      [{ dist: '8' }],
+      [{ time: '0', dist: '2' }],
+    ]),
+    before = JSON.stringify(db),
+    h = setup(db);
+  h.draw();
+  assert.equal(h.$('#statChartType').value, 'time');
+  assert.match(h.table().caption, /Time · minutes/);
+  assert.deepEqual(
+    Array.from(h.table().rows, (row) => row[1]),
+    [0, 20],
+  );
+  assert.equal(h.points().length, 2);
+  h.$('#statChartType').value = 'distance';
+  h.draw();
+  assert.match(h.table().caption, /Distance · floors/);
+  assert.deepEqual(
+    Array.from(h.table().rows, (row) => row[1]),
+    [2, 8, 3.26],
+  );
+  assert.equal(h.$('#statLoadMode').hidden, true);
+  assert.equal(JSON.stringify(db), before);
+});
+test('cardio partial totals are marked and a single exact decimal distance is inspectable', () => {
+  const db = database({ type: 'cardio', cardioMetric: 'km' }, [
+      [{ time: 20, dist: 3.26 }, { time: 5 }],
+    ]),
+    h = setup(db);
+  h.draw();
+  h.$('#statChartType').value = 'distance';
+  h.draw();
+  assert.equal(h.points().length, 1);
+  assert.match(h.points()[0].label, /3\.26 km · partial total/);
+  assert.match(h.$('#statMetricNote').textContent, /partial totals/);
+  assert.equal(h.$('#cardioChartHint').hidden, true);
+  assert.equal(h.table().rows[0][1], 3.26);
+});

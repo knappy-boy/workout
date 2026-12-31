@@ -101,8 +101,7 @@
   }
 
   function asDate(value) {
-    return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && Dates
-      ? Dates.parseLocalDay(value) : new Date(value);
+    return Dates.asDate(value);
   }
   function monthKey(value) {
     const date = asDate(value);

@@ -46,7 +46,7 @@ test('bodyweight ticks keep measured spacing without moving points or drawing da
     getBoundingClientRect: () => ({ width: 320, height: 200 }), setAttribute() {} };
   const db = { user: { useLbs: false }, bodyweight: Array.from({ length: 18 }, (_, index) => ({ date: `2026-09-${String(index + 1).padStart(2, '0')}`, kg: 80 + index / 10 })) };
   const before = JSON.stringify(db);
-  const context = { LiftLogTheme: require('./helpers/theme-runtime.cjs')(), DB: db, $: () => canvas, window: { devicePixelRatio: 2 }, document: { body: { classList: { contains: () => false } } },
+  const context = { LiftLogDates: require('../dates.js'), LiftLogTheme: require('./helpers/theme-runtime.cjs')(), DB: db, $: () => canvas, window: { devicePixelRatio: 2 }, document: { body: { classList: { contains: () => false } } },
     LiftLogChartMotion: Motion, _bwPeriod: 'all', _bwZoom: 1, _bwPanOffset: 0, _bwPointCount: 0, _bwPlotWidth: 1,
     _bwVisualAnimation: null, convertWeight: Number, getWeightUnit: () => 'kg', updateChartDataTable() {},
     updateChartInspection(_canvas, next) { points = next; } };
@@ -103,4 +103,65 @@ test('chart readouts preserve deliberate tap, keyboard and live output without i
   assert.equal(output.hidden, true);
   listeners.keydown({ key: 'Enter', preventDefault() {} }); assert.equal(output.hidden, false);
   sandbox.updateChartInspection(canvas, []); assert.equal(output.hidden, true);
+});
+
+test('a first bodyweight reading has its exact value/date and a centered finite point without changing stored data', () => {
+  const draw = app.slice(
+      app.indexOf('function drawBodyweightChart('),
+      app.indexOf('// Calendar state'),
+    ),
+    texts = [],
+    dots = [];
+  let points;
+  const ctx = new Proxy(
+    {
+      measureText: (text) => ({ width: text.length * 6 }),
+      fillText: (text) => texts.push(String(text)),
+      arc: (x, y, r) => dots.push({ x, y, r }),
+    },
+    { get: (o, k) => o[k] || (() => {}) },
+  );
+  const canvas = {
+    getBoundingClientRect: () => ({ width: 320, height: 200 }),
+    getContext: () => ctx,
+    setAttribute() {},
+  };
+  const db = {
+      user: { useLbs: false },
+      bodyweight: [{ date: '2026-12-30', kg: 78.5 }],
+    },
+    original = JSON.stringify(db);
+  const sandbox = {
+    DB: db,
+    $: () => canvas,
+    LiftLogDates: require('../dates.js'),
+    LiftLogChartMotion: require('../chart-motion.js'),
+    LiftLogTheme: require('./helpers/theme-runtime.cjs')(),
+    window: { devicePixelRatio: 1 },
+    document: { hidden: false },
+    _bwPeriod: 'all',
+    _bwZoom: 3,
+    _bwPanOffset: 4,
+    _bwPointCount: 0,
+    _bwPlotWidth: 1,
+    _bwPlotLeft: 40,
+    _bwVisualAnimation: null,
+    convertWeight: Number,
+    getWeightUnit: () => 'kg',
+    updateChartDataTable() {},
+    updateChartInspection(c, items) {
+      points = items;
+    },
+  };
+  vm.runInNewContext(draw, sandbox);
+  sandbox.drawBodyweightChart();
+  assert.equal(points.length, 1);
+  assert.equal(points[0].x, 170);
+  assert.ok(Number.isFinite(points[0].y));
+  assert.match(points[0].label, /30 Dec 2026 · 78.5 kg/);
+  assert.ok(texts.includes('78.5 kg'));
+  assert.ok(texts.includes('30 Dec 2026'));
+  assert.equal(sandbox._bwZoom, 1);
+  assert.equal(sandbox._bwPanOffset, 0);
+  assert.equal(JSON.stringify(db), original);
 });

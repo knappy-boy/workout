@@ -1,9 +1,9 @@
 /* Pure logger conversions and history selection. Stored strength weights use kg. */
 (function (root, factory) {
-  const api = factory(typeof module === "object" && module.exports ? require('./exercise-load.js') : root.LiftLogExerciseLoad);
+  const api = factory(typeof module === "object" && module.exports ? require('./exercise-load.js') : root.LiftLogExerciseLoad, typeof module === "object" && module.exports ? require('./dates.js') : root.LiftLogDates);
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.LiftLogLogging = api;
-})(typeof globalThis !== "undefined" ? globalThis : this, function (Load) {
+})(typeof globalThis !== "undefined" ? globalThis : this, function (Load, Dates) {
   const KG_TO_LBS = 2.20462;
 
   function number(value) {
@@ -24,7 +24,15 @@
 
   function rowsForCopy(exercise, sets, unit) {
     return rowsFromSets(exercise, sets, unit).map(row => {
-      if (exercise.type === 'cardio') return { a: row.a, b: row.b };
+      // Preserve missing inputs when creating a new set, even though the
+      // legacy set editor represents some of those fields with a zero.
+      if (exercise.type === 'cardio') return {
+        a: number(row.originalSet.time) === null ? '' : row.a,
+        b: number(row.originalSet.dist) === null ? '' : row.b
+      };
+      if (row.loadType !== 'bodyweight' && number(row.originalSet.w) === null) {
+        return { a: '', b: '', loadType: row.loadType };
+      }
       // A new workout keeps the previous load and row count, not its completed
       // reps, notes or bodyweight snapshot. Exact kg survives display rounding.
       return { a: row.a, b: '', loadType: row.loadType,
@@ -182,19 +190,22 @@
     });
   }
 
-  function sameRoutine(session, context) {
-    if (!context) return false;
-    if (context.templateId) return session.templateId === context.templateId;
-    if (context.templateName) return !session.templateId && session.templateName === context.templateName;
-    return !session.templateId && !session.templateName;
+  function routineKey(session) {
+    if (session.templateId) return 'id:' + session.templateId;
+    const name = session.templateName?.trim() || '';
+    return !name || name.toLowerCase() === 'freestyle' ? 'freestyle' : 'name:' + name;
   }
 
-  function findLast(exId, exercise, sessions, context = null) {
-    const candidates = (sessions || []).filter(session => session.id !== context?.id)
+  function sameRoutine(session, context) {
+    return !!context && routineKey(session) === routineKey(context);
+  }
+
+  function findLast(exId, exercise, sessions, context = null, now = Date.now()) {
+    const candidates = (sessions || []).filter(session => completedSession(session, context, now))
       .map(session => ({ session, sets: actualSets(exercise, session.entries?.[exId]).filter(set => exercise.type === 'cardio'
         || Load.resolveSetMode(set, exercise) === Load.resolveMode(exercise)) }))
       .filter(item => item.sets.length)
-      .sort((a, b) => (Date.parse(b.session.start) || 0) - (Date.parse(a.session.start) || 0));
+      .sort((a, b) => Dates.asDate(b.session.start) - Dates.asDate(a.session.start));
     const match = context && candidates.find(item => sameRoutine(item.session, context));
     const selected = match || candidates[0];
     if (!selected) return null;
@@ -205,6 +216,41 @@
       && JSON.stringify(session.order.slice(0, previousPosition)) !== JSON.stringify(context.order.slice(0, currentPosition));
     return { date: session.start, sets: selected.sets, session, sameRoutine: sameRoutine(session, context),
       orderChanged, previousPosition, currentPosition };
+  }
+
+  function completedSession(session, context, now) {
+    if (!session || session.id === context?.id || session.start == null || session.start === '') return false;
+    const start = Dates.asDate(session.start).getTime();
+    const end = session.end == null ? null : Dates.asDate(session.end).getTime();
+    return Number.isFinite(start) && start <= now && (end === null || Number.isFinite(end) && end >= start && end <= now);
+  }
+  function routineHistory(exId, exercise, sessions, context = null, templates = {}, now = Date.now()) {
+    const groups = new Map();
+    for (const session of sessions || []) {
+      if (!completedSession(session, context, now)) continue;
+      const start = Dates.asDate(session.start).getTime();
+      const sets = (session.entries?.[exId] || []).filter(set => {
+        if (!set || set.completed === false) return false;
+        if (exercise.type === 'cardio') return number(set.time) > 0 || number(set.dist) > 0;
+        const reps = number(set.r); return reps !== null && Number.isInteger(reps) && reps > 0;
+      });
+      if (!sets.length) continue;
+      const key = routineKey(session);
+      const previous = groups.get(key);
+      if (previous && Dates.asDate(previous.date).getTime() >= start) continue;
+      groups.set(key, {key, session, sets, date: session.start, sameRoutine: sameRoutine(session, context),
+        routine: key === 'freestyle' ? 'Freestyle' : session.templateName?.trim() || templates[session.templateId]?.name || 'Unnamed routine'});
+    }
+    return [...groups.values()].sort((a, b) => Dates.asDate(b.date).getTime() - Dates.asDate(a.date).getTime());
+  }
+  function historySetText(set, exercise, unit) {
+    if (exercise.type === 'cardio') {
+      return [number(set.time) !== null ? `${set.time} min` : '', number(set.dist) !== null ? `${set.dist} ${exercise.cardioMetric || 'km'}` : ''].filter(Boolean).join(' · ') || 'Metrics not recorded';
+    }
+    const mode = Load.resolveSetMode(set, exercise), raw = number(set.w);
+    const load = mode === 'bodyweight' ? 'Bodyweight' : raw === null ? 'Unknown load'
+      : `${displayWeight(raw, unit)}${unit}${mode === 'assisted' ? ' assistance' : mode === 'weighted' ? ' added' : ''}`;
+    return `${load} × ${set.r}`;
   }
 
   function formatStrengthSet(set, exercise, unit) {
@@ -225,5 +271,5 @@
     if (unchanged && input.originalSourceId) result.sourceId = input.originalSourceId;
     return result;
   }
-  return { displayWeight, rowsFromSets, rowsForCopy, hasExerciseWork, planExerciseSwap, nextRow, createScrollLock, parseRows, unchangedDraft, actualSets, findLast, formatStrengthSet, estimatedSetText, parseBodyweightInput };
+  return { displayWeight, rowsFromSets, rowsForCopy, hasExerciseWork, planExerciseSwap, nextRow, createScrollLock, parseRows, unchangedDraft, actualSets, findLast, routineHistory, historySetText, formatStrengthSet, estimatedSetText, parseBodyweightInput };
 });

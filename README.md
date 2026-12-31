@@ -16,6 +16,16 @@ There is no account or automatic sync between devices. Do not clear website data
 or remove an existing installation as an update procedure. Export an occasional
 JSON backup for recovery from a lost phone or cleared storage.
 
+## Interrupted workouts
+
+While an edit to an existing workout is saving, LiftLog keeps a temporary
+checkpoint of that workout in local browser storage when available. A successful
+save clears the checkpoint. On reopening, LiftLog can recover edits less than
+24 hours old if the unfinished workout, saved version and restore generation
+still match. It skips active writers when browser locks are available and
+leaves conflicting edits alone. The recovery copy stays on this device.
+Keep a JSON backup for longer-term recovery.
+
 ## Upgrading the original app
 
 Keep using the existing address and Home Screen icon. Finish any workout in the
@@ -61,3 +71,28 @@ contents. There is no manual cache-version bump or phone reinstallation step.
 
 See [RELEASE.md](RELEASE.md) for the implemented features and phone acceptance
 checklist.
+
+## CSV analysis export
+
+CSV keeps its original 15 set columns first, then adds workout/routine/exercise IDs,
+exact saved start/finish strings, measured duration, type, muscle and equipment.
+Entries omitted from an old workout's order are included. Subsequent tables give
+one row per workout, routine averages, then the existing bodyweight readings.
+Raw weights remain kilograms regardless of the display setting. Formula-leading
+text is escaped. JSON backup and restore format is unchanged.
+
+Workout totals count completed sets (including cardio) and strength reps. External
+volume is raw kg × reps. Bodyweight, assisted and weighted volumes estimate effective
+load from each set's saved bodyweight snapshot. They use bodyweight, bodyweight minus
+assistance, or bodyweight plus added weight. Assistance kilograms are never treated
+as lifted load. Per-mode estimates remain separate, with an explicitly labelled
+combined total that includes estimates. If any completed strength set lacks a
+required load/snapshot, its mode and combined total are blank, with a missing-load
+count. Recorded zero remains zero.
+
+Durations use valid start/finish date-times, including minute-precision, local and
+offset ISO times. Date-only, absent, reversed or invalid intervals stay blank.
+Routine means use only measured intervals, averaging raw durations before rounding
+to at most two decimal places. Zero duration is included. Stable routine IDs group
+renames together. Legacy name-only workouts stay separate and unlabelled/Freestyle
+workouts share their own group. Missing IDs/timestamps are not invented.
