@@ -1049,37 +1049,16 @@ function renderExerciseLibrary() {
     const div = document.createElement("div");
     div.className = `ex-item-card ex-cat-${escapeHTML(category)}`;
 
-    // Get last session data for this exercise
-    const lastSession = findLastSessionWithExercise(ex.id);
-    let historyHtml = '<div class="ex-history muted small">No history yet</div>';
-
-    if (lastSession) {
-      const date = LiftLogDates.asDate(lastSession.date);
-      const dateStr = date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-      const unit = getWeightUnit();
-      const sets = lastSession.sets.map(s => {
-        if (ex.type !== 'cardio' && Number(s.r) > 0) {
-          const raw = LiftLogLogging.formatStrengthSet(s, ex, unit), estimate = LiftLogLogging.estimatedSetText(s, unit);
-          return `${escapeHTML(raw)}${estimate ? ` <span class="muted">(${escapeHTML(estimate)})</span>` : ''}`;
-        }
-        if (Number(s.time) > 0 || Number(s.dist) > 0) return `${escapeHTML(s.time || 0)}m / ${escapeHTML(s.dist || 0)}${escapeHTML(ex.cardioMetric || 'km')}`;
-        return '';
-      }).filter(Boolean).join(', ');
-
-      historyHtml = `<div class="ex-history"><span class="muted small">${dateStr}:</span> <span class="small">${sets}</span></div>`;
-    }
-
-    // Label shows "Cardio" for cardio type, muscle name for strength
-    const labelText = ex.type === 'cardio' ? 'Cardio' : (ex.muscle || 'Other');
     const muscleColor = MUSCLE_COLORS[category] || '#999';
-
     div.innerHTML = `
       <div class="ex-item-header">
-        <span class="ex-name">${escapeHTML(ex.name)} <span class="muscle-tag" style="background: ${muscleColor}; color: #000;">${escapeHTML(labelText)}</span></span>
-        <button class="btn-ghost icon-btn" data-edit-exercise="${ex.id}" aria-label="Edit ${escapeHTML(ex.name)}" onclick="editExercise('${ex.id}')">✎</button>
+        <span class="ex-name">${escapeHTML(ex.name)} <span class="muscle-tag" style="background: ${muscleColor}; color: #000;">${escapeHTML(category)}</span></span>
+        <button type="button" class="btn-ghost icon-btn" aria-label="Edit ${escapeHTML(ex.name)}">✎</button>
       </div>
-      ${historyHtml}
     `;
+    const edit = div.querySelector('button');
+    edit.dataset.editExercise = ex.id;
+    edit.addEventListener('click', () => editExercise(ex.id));
     container.appendChild(div);
   });
 }
@@ -1372,6 +1351,11 @@ function stopTimer() {
 // Starting
 $("#btnStartEmpty").addEventListener("click", () => startWorkout());
 
+// Count and preview only the exercises that will actually start.
+function routineExerciseIds(template) {
+  return [...new Set((template.exercises || []).map(item => item.exId))].filter(id => DB.exercises[id]);
+}
+
 async function startWorkout(template = null) {
   if (!STORE_READY || STORAGE_ERROR || UPDATE_LOCK || FINISHING || STARTING) return;
   if (ACTIVE_SESSION) {
@@ -1393,7 +1377,7 @@ async function startWorkout(template = null) {
     templateId: template ? template.id : null
   };
   ACTIVE_SESSION.bodyweightSnapshot = LiftLogExerciseLoad.latestBodyweight(DB.bodyweight, ACTIVE_SESSION.start);
-  if (template) ACTIVE_SESSION.order = [...new Set(template.exercises.map(item => item.exId))].filter(id => DB.exercises[id]);
+  if (template) ACTIVE_SESSION.order = routineExerciseIds(template);
   if (await saveDraft()) {
     renderWorkoutTab(); showNotice("");
     window.scrollTo({top: 0, left: 0, behavior: 'instant'});
@@ -2095,23 +2079,42 @@ async function swapLoggerExercise() {
 }
 $("#btnSwapLogExercise").addEventListener('click', swapLoggerExercise);
 
-function findLastSessionWithExercise(exId, context = null) {
-  return LiftLogLogging.findLast(exId, DB.exercises[exId] || {}, DB.sessions, context);
-}
-
 // --- TEMPLATES ---
 function renderRoutineStartCards() {
   const container = $("#routineStartCards");
   container.replaceChildren();
-  Object.values(DB.templates).forEach(template => {
-    const exercises = (template.exercises || []).map(item => DB.exercises[item.exId]).filter(Boolean);
-    const card = document.createElement('button');
-    card.className = 'routine-start-card';
-    card.innerHTML = `<strong>${escapeHTML(template.name)}</strong><span class="routine-exercises">${exercises.map(ex => {
-      const muscle = ex.type === 'cardio' ? 'Cardio' : ex.muscle || 'Other';
-      return `<span class="routine-exercise"><i style="--muscle-color:${MUSCLE_COLORS[muscle] || '#999'}"></i><span>${escapeHTML(ex.name)}<small>${escapeHTML(muscle)}</small></span></span>`;
-    }).join('')}</span>`;
-    card.addEventListener('click', () => startWorkout(template));
+  Object.values(DB.templates).forEach((template, index) => {
+    const ids = routineExerciseIds(template);
+    const count = `${ids.length} ${ids.length === 1 ? 'exercise' : 'exercises'}`;
+    const name = escapeHTML(template.name);
+    const previewId = `routinePreview-${index}`;
+    const card = document.createElement('div');
+    card.className = 'routine-option';
+    card.innerHTML = `
+      <button type="button" class="routine-start-card" aria-label="Start ${name}, ${count}">
+        <strong>${name}</strong><span class="muted small">${count}</span>
+      </button>
+      ${ids.length ? `<button type="button" class="routine-preview-toggle" aria-label="Exercises in ${name}"
+        aria-expanded="false" aria-controls="${previewId}">
+        <span class="logger-symbol logger-symbol-caret" aria-hidden="true"></span>
+      </button>
+      <ul class="routine-exercises" id="${previewId}" hidden></ul>` : ''}`;
+    card.querySelector('.routine-start-card').addEventListener('click', () => startWorkout(template));
+    const toggle = card.querySelector('.routine-preview-toggle');
+    if (toggle) {
+      const preview = card.querySelector('.routine-exercises');
+      toggle.addEventListener('click', () => {
+        if (!preview.firstChild) {
+          preview.innerHTML = ids.map(id => {
+            const ex = DB.exercises[id];
+            const muscle = ex.type === 'cardio' ? 'Cardio' : ex.muscle || 'Other';
+            return `<li class="routine-exercise"><i aria-hidden="true" style="--muscle-color:${MUSCLE_COLORS[muscle] || '#999'}"></i><span>${escapeHTML(ex.name)}<small>${escapeHTML(muscle)}</small></span></li>`;
+          }).join('');
+        }
+        preview.hidden = !preview.hidden;
+        toggle.setAttribute('aria-expanded', String(!preview.hidden));
+      });
+    }
     container.appendChild(card);
   });
 }
@@ -3416,21 +3419,16 @@ $("#btnTheme").addEventListener("click", () => {
    setAppTheme(LiftLogTheme.next(DB.user.theme));
 });
 
-// Timer Toggle - Click anywhere on timer card to toggle display
-$("#timerCard").addEventListener("click", (e) => {
-  // Don't toggle if clicking the FINISH button
-  if (e.target.id === "btnFinishWorkout" || e.target.closest("#btnFinishWorkout")) return;
-
-  const timerDisplay = $("#timerDisplay");
-  const toggleIcon = $("#btnToggleTimer");
-  timerDisplay.classList.toggle("hidden");
-
-  // Update icon opacity to indicate hidden state
-  if (timerDisplay.classList.contains("hidden")) {
-    toggleIcon.classList.add("timer-hidden");
-  } else {
-    toggleIcon.classList.remove("timer-hidden");
-  }
+// Hiding elapsed time leaves the workout clock running.
+$("#btnToggleTimer").addEventListener("click", event => {
+  const button = event.currentTarget;
+  const display = $("#timerDisplay");
+  display.hidden = !display.hidden;
+  button.classList.toggle("timer-hidden", display.hidden);
+  button.setAttribute("aria-expanded", String(!display.hidden));
+  button.setAttribute("aria-label", display.hidden ? "Show workout timer" : "Hide workout timer");
+  if (display.hidden) button.removeAttribute("aria-describedby");
+  else button.setAttribute("aria-describedby", display.id);
 });
 
 // Library subviews keep routine management separate from starting a workout.

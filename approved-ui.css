@@ -29,3 +29,12 @@
 @media(max-width:350px){.logger-previous{padding:9px}#loggerPreviousHeader{gap:3px}}
 
 #logExerciseHistoryTitle:focus{outline:none}
+
+/* Stretch the timer tap target over the card padding, keeping Finish above it. */
+#timerCard{position:relative}
+#btnToggleTimer{flex:1;align-self:stretch;gap:10px;min-height:44px;min-width:44px;background:transparent;border:0;border-radius:9px;color:inherit;cursor:pointer}
+#btnToggleTimer::before{content:"";position:absolute;inset:0}
+#btnToggleTimer>*,#btnFinishWorkout{position:relative}
+#timerDisplay{font-size:1.5rem;font-weight:900;letter-spacing:-.5px}
+#timerCard button:focus-visible{outline-color:var(--white)}
+#btnToggleTimer:focus-visible{outline-offset:-2px}

@@ -38,13 +38,44 @@ function key(node, value, shiftKey=false) {
   node.handlers.keydown(event);return event;
 }
 
+test('routine preview is optional and shares the workout order without starting a session', () => {
+  const h = dom(), starts = [];
+  const template = { name: 'Push & Pull', exercises: ['bench','missing','bench','bike'].map(exId => ({exId})) };
+  const DB = {templates: {a:template,b:{name:'Solo',exercises:[{exId:'bike'}]},c:{name:'Empty',exercises:[]}},
+    exercises: {bench:{name:'Bench <test>',muscle:'Chest'},bike:{name:'Cycle',type:'cardio'}}};
+  const context = vm.createContext({...h, DB, MUSCLE_COLORS:{}, startWorkout: t => starts.push(t)});
+  vm.runInContext(section('function escapeHTML(', 'function showNotice('), context);
+  vm.runInContext(section('function routineExerciseIds(', 'async function startWorkout('), context);
+  vm.runInContext(section('function renderRoutineStartCards()', '$("#btnSaveTemplate").addEventListener'), context);
+  context.renderRoutineStartCards();
+  const [card, solo, empty] = h.$('#routineStartCards').children;
+  assert.match(card.innerHTML, /Start Push &amp; Pull, 2 exercises/);
+  assert.match(card.innerHTML, /aria-expanded="false" aria-controls="routinePreview-0"/);
+  assert.match(card.innerHTML, /id="routinePreview-0" hidden/);
+  assert.match(solo.innerHTML, /1 exercise</);
+  assert.doesNotMatch(empty.innerHTML, /routine-preview-toggle/);
+  const toggle = card.querySelector('.routine-preview-toggle');
+  const list = card.querySelector('.routine-exercises');
+  list.hidden = true;
+  toggle.click();
+  assert.equal(toggle.attrs['aria-expanded'], 'true');
+  assert.match(list.innerHTML, /Bench &lt;test&gt;.*Cycle<small>Cardio/);
+  assert.equal((list.innerHTML.match(/<li /g)||[]).length, 2);
+  toggle.click();
+  assert.equal(list.hidden, true);
+  assert.equal(toggle.attrs['aria-expanded'], 'false');
+  assert.equal(starts.length, 0);
+  card.querySelector('.routine-start-card').click();
+  assert.deepEqual(starts, [template]);
+});
+
 test('only a successful new workout resets page scroll, never a failed or already-active start',async()=>{
   for(const success of [true,false]) {
     const h=dom(),db={exercises:{bench:{id:'bench'}},bodyweight:[]},saved=[];
     const context=vm.createContext({...h,DB:db,ACTIVE_SESSION:null,STORE_READY:true,STORAGE_ERROR:null,UPDATE_LOCK:false,FINISHING:false,STARTING:false,
       uid:()=> 'new',LiftLogExerciseLoad:require('../exercise-load.js'),refreshSavedData:async()=>{},stopTimer(){},renderWorkoutTab(){},showNotice(){},
       saveDraft:async()=>{saved.push(clone(context.ACTIVE_SESSION));return success;}});
-    vm.runInContext(section('async function startWorkout(', '// Active handle drag state'),context);
+    vm.runInContext(section('function routineExerciseIds(', '// Active handle drag state'),context);
     await context.startWorkout({id:'routine',name:'Legs',exercises:[{exId:'bench'}]});
     assert.equal(saved.length,1);assert.deepEqual(saved[0].order,['bench']);
     assert.equal(h.scrolls.length,success?1:0);

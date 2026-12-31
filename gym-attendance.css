@@ -46,7 +46,7 @@
 .ga-legend>span{display:flex;align-items:center;gap:7px;white-space:nowrap}
 .ga-legend i{display:block;width:29px;flex:0 0 29px}
 .ga-recorded-key{height:0;border-top:3px solid var(--red);position:relative}
-.ga-recorded-key:after{content:"";position:absolute;left:10px;top:-6px;width:9px;height:9px;background:var(--white);border:2px solid var(--red);border-radius:50%}
+.ga-recorded-key:after{content:"";position:absolute;left:50%;top:-1.5px;transform:translate(-50%,-50%);width:9px;height:9px;background:var(--white);border:2px solid var(--red);border-radius:50%}
 .ga-predicted-key{height:0;border-top:3px dashed var(--black)}
 .ga-range-key{height:16px;border-radius:4px;background:color-mix(in srgb,var(--red) 16%,transparent)}
 .ga-sr-only{position:absolute!important;width:1px!important;height:1px!important;max-width:1px!important;max-height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;clip-path:inset(50%)!important;white-space:nowrap!important;border:0!important;contain:layout paint}
