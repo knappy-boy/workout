@@ -119,12 +119,12 @@
   function normalizeResponse(raw, query) {
     if (!raw || raw.gym !== query.gym) throw new Error('Invalid gym attendance response');
     const start = instant(raw.period?.start), end = instant(raw.period?.end), bucketMinutes = raw.period?.bucketMinutes;
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 8 * 86400000 || bucketMinutes !== 60) {
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 8 * 86400000 || ![15, 60].includes(bucketMinutes) || (raw.period?.predictionMinutes ?? 60) !== 60) {
       throw new Error('Invalid gym attendance period');
     }
     const expected = periodFor(query.view, query.date);
     if (start !== expected.start || end !== expected.end) throw new Error('Unexpected gym attendance period');
-    const period = {start, end, bucketMinutes};
+    const period = {start, end, bucketMinutes, predictionMinutes: 60};
     const observedAt = instant(raw.current?.observedAt);
     return {gym: raw.gym, period,
       deviceExpiresAt: Number.isFinite(instant(raw.deviceExpiresAt)) ? raw.deviceExpiresAt : null,
@@ -141,25 +141,32 @@
     const segments = []; let segment = [];
     points.forEach(point => {
       if (!validPeople(point.people)) { if (segment.length) segments.push(segment); segment = []; return; }
-      if (segment.length && point.at - segment[segment.length - 1].at > bucketMinutes * MINUTE * 1.6) { segments.push(segment); segment = []; }
+      if (segment.length && Math.floor(point.at / (bucketMinutes * MINUTE)) - Math.floor(segment.at(-1).at / (bucketMinutes * MINUTE)) > 1) { segments.push(segment); segment = []; }
       segment.push(point);
     });
     if (segment.length) segments.push(segment);
     return segments;
   }
   function inspectionAt(data, at, now) {
-    const step = data.period.bucketMinutes * MINUTE;
-    // Measurements can land late in the hour. A tap at 10:52 must still
-    // select the 10:52 observation. Forecasts sit on exact hour boundaries.
-    const index = (at - data.period.start) / step;
-    const bucket = clamp(data.period.start + (at <= now ? Math.floor(index) : Math.round(index)) * step, data.period.start, data.period.end - step);
-    const future = bucket > now;
-    const source = future ? data.predicted : data.recorded;
-    // Resolve only the selected bucket; do not leap to a distant populated point.
-    const candidates = source.filter(point => point.at >= bucket && point.at < bucket + step && (future || point.at <= now));
-    const point = candidates.sort((a, b) => Math.abs(a.at - bucket) - Math.abs(b.at - bucket))[0];
+    const {start, end, bucketMinutes} = data.period;
+    const step = bucketMinutes * MINUTE, hour = 60 * MINUTE;
+    // History uses the observed quarter. Forecasts represent the whole
+    // upcoming hour. Never display a neighbour for an unrecorded slot.
+    const selected = clamp(at, start, end - 1);
+    const slot = start + Math.floor((selected - start) / step) * step;
+    const hourly = start + Math.floor((selected - start) / hour) * hour;
+    const future = slot > now, bucket = future && hourly > now ? hourly : slot;
+    const point = future
+      ? data.predicted.find(p => p.at === bucket && p.at > now)
+      : data.recorded.find(p => p.at >= bucket && p.at < bucket + step && p.at <= now);
     return {bucket, at: point?.at ?? bucket, people: point?.people ?? null, future,
       kind: validPeople(point?.people) ? (future ? 'predicted' : 'recorded') : 'gap'};
+  }
+  function adjacentBucket(bucket, direction, now, step) {
+    const hour = 60 * MINUTE, firstForecast = (Math.floor(now / hour) + 1) * hour;
+    const current = Math.floor(now / step) * step;
+    if (direction > 0) return bucket >= firstForecast ? bucket + hour : bucket >= current ? firstForecast : bucket + step;
+    return bucket > firstForecast ? bucket - hour : bucket > current ? current : bucket - step;
   }
   function inspectionLabel(item, view) {
     const label = formatTime(item.at, view === 'week');
@@ -171,6 +178,7 @@
     parseDay(query.date);
     const url = new URL(GATEWAY + '/attendance');
     url.searchParams.set('gym', query.gym); url.searchParams.set('view', query.view); url.searchParams.set('date', query.date);
+    url.searchParams.set('interval', '15');
     if (force) url.searchParams.set('refresh', '1');
     else if (opened) url.searchParams.set('open', '1');
     return url.toString();
@@ -373,7 +381,7 @@
       ctx.fillStyle = c.muted; ctx.textAlign = 'center'; ctx.fillText(state.view === 'week' ? 'London days' : 'London time', plot.left + plot.width / 2, height - 3);
       ctx.save(); ctx.beginPath(); ctx.rect(plot.left, plot.top, plot.width, plot.height); ctx.clip();
       const range = state.data?.range || [];
-      seriesSegments(range.map(p => ({...p, people: p.low})), period.bucketMinutes).forEach(segment => {
+      seriesSegments(range.map(p => ({...p, people: p.low})), 60).forEach(segment => {
         if (segment.length < 2) return;
         ctx.beginPath(); segment.forEach((p, i) => i ? ctx.lineTo(x(p.at), y(p.low)) : ctx.moveTo(x(p.at), y(p.low)));
         segment.slice().reverse().forEach(p => ctx.lineTo(x(p.at), y(p.high))); ctx.closePath();
@@ -381,7 +389,7 @@
       });
       function line(points, color, dash) {
         ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = 2.6; ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.setLineDash(dash);
-        seriesSegments(points, period.bucketMinutes).forEach(segment => {
+        seriesSegments(points, dash.length ? 60 : period.bucketMinutes).forEach(segment => {
           ctx.beginPath(); segment.forEach((p, i) => i ? ctx.lineTo(x(p.at), y(p.people)) : ctx.moveTo(x(p.at), y(p.people))); ctx.stroke();
           const dotEvery = Math.max(1, Math.ceil(points.length / 22));
           segment.forEach((point, index) => {
@@ -491,7 +499,7 @@
       let next = state.selected === null ? inspectionAt(state.data, getNow(), getNow()).bucket : currentInspection().bucket;
       if (event.key === 'Home') next = p.start;
       else if (event.key === 'End') next = p.end - step;
-      else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') next += (event.key === 'ArrowLeft' ? -1 : 1) * step;
+      else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') next = adjacentBucket(next, event.key === 'ArrowLeft' ? -1 : 1, getNow(), step);
       else if (event.key === 'PageUp' || event.key === 'PageDown') next += (event.key === 'PageUp' ? -1 : 1) * (state.view === 'week' ? 24 : 1) * 60 * MINUTE;
       state.selected = clamp(next, p.start, p.end - step); updateInspection(); event.preventDefault();
     });
@@ -541,5 +549,5 @@
     };
   }
   return Object.freeze({create, approvedDevice, pairDevice, unpairDevice, dayKey, addDays, monday, londonMidnight, periodFor, periodLabel, formatTime,
-    normalizeResponse, normalizeSeries, seriesSegments, inspectionAt, inspectionLabel, requestURL, createRequestManager});
+    normalizeResponse, normalizeSeries, seriesSegments, adjacentBucket, inspectionAt, inspectionLabel, requestURL, createRequestManager});
 });

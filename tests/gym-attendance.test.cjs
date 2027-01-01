@@ -4,7 +4,7 @@ const gym = require('../gym-attendance.js');
 const gateway = 'https://liftlog-attendance-api.biltong.chatgpt.site';
 const token = 'llat_' + 'x'.repeat(43);
 const hour = 3600000;
-const query = {gym: 'greenwich', view: 'day', date: '2026-12-16'};
+const query = {gym: 'greenwich', view: 'day', date: '2026-12-16', interval:'15'};
 const {start, end} = gym.periodFor(query.view, query.date);
 const iso = at => new Date(at).toISOString();
 const raw = {
@@ -192,4 +192,36 @@ test('a deliberate visit supersedes a pending background check and receives the 
   assert.equal(calls.length,2);
   assert.equal(calls[1].url,gym.requestURL(query,false,true));
   assert.equal(gym.normalizeResponse({...raw,deviceExpiresAt:'invalid'},query).deviceExpiresAt,null);
+});
+
+test('inspection preserves actual quarter times and snaps future taps to hourly predictions', () => {
+  const quarter=hour/4, now=start+12.4*hour;
+  const data=gym.normalizeResponse({...raw,period:{...raw.period,bucketMinutes:15,predictionMinutes:60},
+    recorded:[{at:iso(start+10.24*hour),people:0},{at:iso(start+10.27*hour),people:4},{at:iso(start+10.93*hour),people:23}],
+    predicted:[{at:iso(start+13*hour),people:30},{at:iso(start+14*hour),people:40}]},query);
+  assert.equal(gym.inspectionAt(data,start+10*hour,now).people,0);
+  assert.equal(gym.inspectionAt(data,start+10.48*hour,now).people,4);
+  assert.equal(gym.inspectionAt(data,start+10.55*hour,now).kind,'gap');
+  assert.equal(gym.inspectionAt(data,start+10.8*hour,now).at,start+10.93*hour);
+  assert.equal(gym.inspectionAt(data,start+13.8*hour,now).people,30);
+  assert.equal(gym.inspectionAt(data,start+14.99*hour,now).people,40);
+  assert.equal(gym.adjacentBucket(start+12.25*hour,1,now,quarter),start+13*hour);
+  assert.equal(gym.adjacentBucket(start+13*hour,-1,now,quarter),start+12.25*hour);
+  assert.equal(gym.adjacentBucket(start+13*hour,1,now,quarter),start+14*hour);
+  assert.equal(gym.adjacentBucket(start+11*hour,-1,now,quarter),start+10.75*hour);
+  assert.equal(gym.seriesSegments(data.recorded,15).length,2);
+  assert.equal(gym.seriesSegments(data.predicted,60).length,1);
+  assert.throws(()=>gym.normalizeResponse({...raw,period:{...raw.period,bucketMinutes:15,predictionMinutes:15}},query));
+});
+
+test('long London week exposes every quarter including both occurrences of the repeated hour', () => {
+  const request={...query,date:'2026-10-25',view:'week'};
+  const p=gym.periodFor(request.view,request.date);
+  const recorded=Array.from({length:676},(_,n)=>({at:iso(p.start+(n*15+7)*60000),people:n}));
+  const data=gym.normalizeResponse({...raw,period:{start:iso(p.start),end:iso(p.end),bucketMinutes:15},recorded},request);
+  assert.equal(data.recorded.length,676);
+  const a=Date.parse('2026-10-25T00:00:00Z');
+  assert.equal(gym.inspectionAt(data,a+hour,p.end).people-gym.inspectionAt(data,a,p.end).people,4);
+  assert.notEqual(gym.formatTime(a),gym.formatTime(a+hour));
+  assert.equal(gym.inspectionAt(data,p.end,p.end).people,675);
 });
