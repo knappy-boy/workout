@@ -85,7 +85,7 @@
       loading.textContent = 'Loading gym attendance…';
       try {
         // Failed module downloads can be cached until the page is closed.
-        moduleLoad ||= import(attempts ? './gym-attendance.js?retry=' + attempts : './gym-attendance.js');
+        moduleLoad ||= import(attempts ? './gym-attendance.js?interval=15&retry=' + attempts : './gym-attendance.js?interval=15');
         await moduleLoad;
         api = window.LiftLogAttendance;
       } catch {
