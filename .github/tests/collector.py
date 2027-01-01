@@ -7,6 +7,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from email.message import Message
 from pathlib import Path
 from textwrap import dedent
@@ -16,18 +17,19 @@ workflow = Path(__file__).resolve().parents[1] / 'workflows' / 'collect-attendan
 text = workflow.read_text()
 code = compile(dedent(text.split("python3 - <<'PY'\n", 1)[1]).rsplit('\nPY', 1)[0], str(workflow), 'exec')
 identity_url = 'https://test.actions.githubusercontent.com/token'
+cutover = datetime(2027, 1, 1, 15, tzinfo=timezone.utc).timestamp()
 target = 'https://liftlog-attendance-api.biltong.chatgpt.site/api/collect-hourly'
 
 
 class CollectorTests(unittest.TestCase):
-    def exercise(self, responses, *, minute=7, success=True, retries=0):
+    def exercise(self, responses, *, minute=3, success=True, retries=0, pause=0):
         issued, sent, waits = [], [], []
         output = io.StringIO()
-        clock = [minute * 60]
+        clock = [cutover + minute * 60]
 
         def sleep(seconds):
             waits.append(seconds)
-            clock[0] += seconds
+            clock[0] += seconds + pause
 
         def open_request(request, timeout):
             if request.full_url.startswith(identity_url + '?'):
@@ -86,18 +88,29 @@ class CollectorTests(unittest.TestCase):
             with self.subTest(status=failure):
                 self.exercise([failure], success=False)
 
-    def test_no_late_retry_across_quarters(self):
-        for minute in (14, 29, 44, 59):
+    def test_no_late_retry_across_intervals(self):
+        for minute in (-46, -31, -16, -1, 9, 19, 29, 39, 49, 59):
             with self.subTest(minute=minute):
                 self.exercise([502], minute=minute, success=False)
 
-    def test_both_checks_in_every_quarter_can_retry(self):
+    def test_slots_switch_after_the_final_quarter_hour(self):
+        self.exercise([502, 200], minute=-7, retries=1)
+        self.exercise([502], minute=8, success=False)
+
+    def test_delayed_wake_does_not_start_a_late_retry(self):
+        self.exercise([502], minute=7, retries=1, pause=55, success=False)
+
+    def test_both_checks_in_each_ten_minute_window(self):
         import re
         crons = re.findall(r"^    - cron: '([0-9,]+) [*] [*] [*] [*]'", text, re.MULTILINE)
         minutes = sorted(int(n) for cron in crons for n in cron.split(','))
-        self.assertEqual(minutes, [4, 11, 19, 26, 34, 41, 49, 56])
+        self.assertEqual(minutes, list(range(3, 60, 5)))
         for minute in minutes:
-            self.exercise([502, 200], minute=minute, retries=1)
+            with self.subTest(minute=minute):
+                if minute % 10 == 3:
+                    self.exercise([502, 200], minute=minute, retries=1)
+                else:
+                    self.exercise([502], minute=minute, success=False)
 
 
 if __name__ == '__main__':

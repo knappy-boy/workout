@@ -6,6 +6,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
   const ZONE = 'Europe/London', MINUTE = 60000;
+  const TEN_MINUTE_START = Date.UTC(2027, 0, 1, 15);
   const GATEWAY = 'https://liftlog-attendance-api.biltong.chatgpt.site';
   const requestOptions = Object.freeze({
     credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer'
@@ -87,13 +88,15 @@
   }
   function periodFor(view, key) {
     const date = view === 'week' ? monday(key) : (parseDay(key), key);
-    return {date, start: londonMidnight(date), end: londonMidnight(addDays(date, view === 'week' ? 7 : 1)), bucketMinutes: 60};
+    return {date, start: londonMidnight(date), end: londonMidnight(addDays(date, view === 'week' ? 7 : 1)), bucketMinutes: 10};
   }
+  // Reuse formatters across up to 1,014 observations in an autumn week.
+  const timeFormats = [false, true].map(withDate => new Intl.DateTimeFormat('en-GB', {
+    timeZone: ZONE, ...(withDate ? {weekday: 'short', day: 'numeric', month: 'short'} : {}),
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short'
+  }));
   function formatTime(at, withDate = false) {
-    return new Intl.DateTimeFormat('en-GB', {
-      timeZone: ZONE, ...(withDate ? {weekday: 'short', day: 'numeric', month: 'short'} : {}),
-      hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZoneName: 'short'
-    }).format(new Date(at));
+    return timeFormats[withDate ? 1 : 0].format(new Date(at));
   }
   function formatDay(key, options = {day: 'numeric', month: 'short'}) {
     return new Intl.DateTimeFormat('en-GB', {timeZone: 'UTC', ...options}).format(parseDay(key));
@@ -119,7 +122,7 @@
   function normalizeResponse(raw, query) {
     if (!raw || raw.gym !== query.gym) throw new Error('Invalid gym attendance response');
     const start = instant(raw.period?.start), end = instant(raw.period?.end), bucketMinutes = raw.period?.bucketMinutes;
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 8 * 86400000 || ![15, 60].includes(bucketMinutes) || (raw.period?.predictionMinutes ?? 60) !== 60) {
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 8 * 86400000 || ![10, 15, 60].includes(bucketMinutes) || (raw.period?.predictionMinutes ?? 60) !== 60) {
       throw new Error('Invalid gym attendance period');
     }
     const expected = periodFor(query.view, query.date);
@@ -137,11 +140,24 @@
       forecast: {status: ['ready', 'learning', 'unavailable'].includes(raw.forecast?.status) ? raw.forecast.status : 'unavailable',
         basis: typeof raw.forecast?.basis === 'string' ? raw.forecast.basis.slice(0, 300) : ''}};
   }
+  // A ten-minute series preserves earlier quarter-hour slots. Count from
+  // the shared boundary so two neighbouring readings never merge or split.
+  function stepAt(at, step) {
+    return step === 10 * MINUTE && at < TEN_MINUTE_START ? 15 * MINUTE : step;
+  }
+  function slotIndex(at, step) {
+    return Math.floor((at - TEN_MINUTE_START) / stepAt(at, step));
+  }
+  function sliderIndex(period, at) {
+    const step = period.bucketMinutes * MINUTE;
+    return slotIndex(clamp(at, period.start, period.end - 1), step) - slotIndex(period.start, step);
+  }
   function seriesSegments(points, bucketMinutes) {
+    const step = bucketMinutes * MINUTE;
     const segments = []; let segment = [];
     points.forEach(point => {
       if (!validPeople(point.people)) { if (segment.length) segments.push(segment); segment = []; return; }
-      if (segment.length && Math.floor(point.at / (bucketMinutes * MINUTE)) - Math.floor(segment.at(-1).at / (bucketMinutes * MINUTE)) > 1) { segments.push(segment); segment = []; }
+      if (segment.length && slotIndex(point.at, step) - slotIndex(segment.at(-1).at, step) > 1) { segments.push(segment); segment = []; }
       segment.push(point);
     });
     if (segment.length) segments.push(segment);
@@ -149,10 +165,10 @@
   }
   function inspectionAt(data, at, now) {
     const {start, end, bucketMinutes} = data.period;
-    const step = bucketMinutes * MINUTE, hour = 60 * MINUTE;
-    // History uses the observed quarter. Forecasts represent the whole
+    // History uses the observed interval. Forecasts represent the whole
     // upcoming hour. Never display a neighbour for an unrecorded slot.
     const selected = clamp(at, start, end - 1);
+    const step = stepAt(selected, bucketMinutes * MINUTE), hour = 60 * MINUTE;
     const slot = start + Math.floor((selected - start) / step) * step;
     const hourly = start + Math.floor((selected - start) / hour) * hour;
     const future = slot > now, bucket = future && hourly > now ? hourly : slot;
@@ -164,9 +180,9 @@
   }
   function adjacentBucket(bucket, direction, now, step) {
     const hour = 60 * MINUTE, firstForecast = (Math.floor(now / hour) + 1) * hour;
-    const current = Math.floor(now / step) * step;
-    if (direction > 0) return bucket >= firstForecast ? bucket + hour : bucket >= current ? firstForecast : bucket + step;
-    return bucket > firstForecast ? bucket - hour : bucket > current ? current : bucket - step;
+    const nowStep = stepAt(now, step), current = Math.floor(now / nowStep) * nowStep;
+    if (direction > 0) return bucket >= firstForecast ? bucket + hour : bucket >= current ? firstForecast : bucket + stepAt(bucket, step);
+    return bucket > firstForecast ? bucket - hour : bucket > current ? current : bucket - stepAt(bucket - 1, step);
   }
   function inspectionLabel(item, view) {
     const label = formatTime(item.at, view === 'week');
@@ -178,7 +194,7 @@
     parseDay(query.date);
     const url = new URL(GATEWAY + '/attendance');
     url.searchParams.set('gym', query.gym); url.searchParams.set('view', query.view); url.searchParams.set('date', query.date);
-    url.searchParams.set('interval', '15');
+    url.searchParams.set('interval', '10');
     if (force) url.searchParams.set('refresh', '1');
     else if (opened) url.searchParams.set('open', '1');
     return url.toString();
@@ -269,13 +285,12 @@
         const label = inspectionLabel(selected, state.view);
         readout.textContent = label;
         canvas.setAttribute('aria-valuetext', label);
-        const step = state.data.period.bucketMinutes * MINUTE;
-        canvas.setAttribute('aria-valuenow', String(Math.round((selected.bucket - state.data.period.start) / step)));
+        canvas.setAttribute('aria-valuenow', String(sliderIndex(state.data.period, selected.bucket)));
         if (announce) status.textContent = label;
       } else {
         readout.textContent = '';
         const p = state.data?.period;
-        canvas.setAttribute('aria-valuenow', String(p ? clamp(Math.round((getNow() - p.start) / (p.bucketMinutes * MINUTE)), 0, Math.ceil((p.end - p.start) / (p.bucketMinutes * MINUTE)) - 1) : 0));
+        canvas.setAttribute('aria-valuenow', String(p ? sliderIndex(p, getNow()) : 0));
         canvas.setAttribute('aria-valuetext', 'No time selected. Use arrow keys to inspect attendance.');
       }
       queuePaint();
@@ -329,7 +344,7 @@
       const period = state.data?.period;
       canvas.tabIndex = period ? 0 : -1; canvas.setAttribute('aria-disabled', String(!period));
       canvas.setAttribute('aria-valuemin', '0');
-      canvas.setAttribute('aria-valuemax', String(period ? Math.max(0, Math.ceil((period.end - period.start) / (period.bucketMinutes * MINUTE)) - 1) : 0));
+      canvas.setAttribute('aria-valuemax', String(period ? sliderIndex(period, period.end - 1) : 0));
       const rangeLabel = $('.ga-range-key-label'); rangeLabel.hidden = !state.data?.range.length;
       rangeLabel.lastElementChild.textContent = state.data?.rangeKind === 'prediction' ? 'Prediction range' : 'Typical range';
       updateInspection(); updateTable(); queuePaint();
@@ -496,12 +511,13 @@
       if (event.key === 'Escape') { state.selected = null; updateInspection(); event.preventDefault(); return; }
       if (!['ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'Enter'].includes(event.key)) return;
       const p = state.data.period, step = p.bucketMinutes * MINUTE;
+      const last = p.end - stepAt(p.end - 1, step);
       let next = state.selected === null ? inspectionAt(state.data, getNow(), getNow()).bucket : currentInspection().bucket;
       if (event.key === 'Home') next = p.start;
-      else if (event.key === 'End') next = p.end - step;
+      else if (event.key === 'End') next = last;
       else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') next = adjacentBucket(next, event.key === 'ArrowLeft' ? -1 : 1, getNow(), step);
       else if (event.key === 'PageUp' || event.key === 'PageDown') next += (event.key === 'PageUp' ? -1 : 1) * (state.view === 'week' ? 24 : 1) * 60 * MINUTE;
-      state.selected = clamp(next, p.start, p.end - step); updateInspection(); event.preventDefault();
+      state.selected = clamp(next, p.start, last); updateInspection(); event.preventDefault();
     });
     listen(win, 'blur', clearGesture);
     listen(win, 'resize', queuePaint, {passive: true});

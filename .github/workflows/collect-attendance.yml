@@ -6,10 +6,10 @@ name: Collect attendance
 on:
   workflow_dispatch:
   schedule:
-    # Two chances per 15-minute window. The server skips gyms already
+    # Two chances per 10-minute window. The server skips gyms already
     # recorded in that window, so a delayed job cannot duplicate samples.
-    - cron: '4,19,34,49 * * * *'
-    - cron: '11,26,41,56 * * * *'
+    - cron: '3,13,23,33,43,53 * * * *'
+    - cron: '8,18,28,38,48,58 * * * *'
 
 permissions: {}
 
@@ -33,6 +33,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import base64
+          from datetime import datetime, timezone
           import json
           import os
           import re
@@ -185,16 +186,19 @@ jobs:
               print('Collection succeeded.')
 
           def main():
-              slot = int(time.time() // 900)
+              now = time.time()
+              cutover = datetime(2027, 1, 1, 15, tzinfo=timezone.utc).timestamp()
+              seconds = 600 if now >= cutover else 900
+              deadline = (int(now // seconds) + 1) * seconds
               try:
                   collect_once()
               except SafeFailure as failure:
-                  # Leave time for the retry to finish in the original quarter-hour.
-                  if not failure.retryable or (slot + 1) * 900 - time.time() < 150:
+                  # Leave time for the retry to finish in the original interval.
+                  if not failure.retryable or deadline - time.time() < 150:
                       raise
                   print('Temporary error. Retrying once with a fresh job identity.', flush=True)
                   time.sleep(75)
-                  if int(time.time() // 900) != slot:
+                  if deadline - time.time() < 75:
                       raise
                   # The gateway rejects reuse of an identity, even after a partial failure.
                   collect_once()

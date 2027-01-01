@@ -4,7 +4,7 @@ const gym = require('../gym-attendance.js');
 const gateway = 'https://liftlog-attendance-api.biltong.chatgpt.site';
 const token = 'llat_' + 'x'.repeat(43);
 const hour = 3600000;
-const query = {gym: 'greenwich', view: 'day', date: '2026-12-16', interval:'15'};
+const query = {gym: 'greenwich', view: 'day', date: '2026-12-16', interval:'10'};
 const {start, end} = gym.periodFor(query.view, query.date);
 const iso = at => new Date(at).toISOString();
 const raw = {
@@ -224,4 +224,74 @@ test('long London week exposes every quarter including both occurrences of the r
   assert.equal(gym.inspectionAt(data,a+hour,p.end).people-gym.inspectionAt(data,a,p.end).people,4);
   assert.notEqual(gym.formatTime(a),gym.formatTime(a+hour));
   assert.equal(gym.inspectionAt(data,p.end,p.end).people,675);
+});
+
+const minute = 60_000, step = 10 * minute;
+const cutover = Date.parse('2027-01-01T15:00:00Z');
+function tenMinuteData(request, recorded, predicted=[]) {
+  const period = gym.periodFor(request.view,request.date);
+  return gym.normalizeResponse({...raw, period:{start:iso(period.start),end:iso(period.end),bucketMinutes:10,predictionMinutes:60},recorded,predicted},request);
+}
+
+test('the new client requests ten minutes and still accepts earlier 15 and 60 minute response formats', () => {
+  const url = new URL(gym.requestURL({...query, interval:'15'}));
+  assert.equal(url.searchParams.get('interval'),'10');
+  for (const bucketMinutes of [10,15,60]) {
+    assert.equal(gym.normalizeResponse({...raw,period:{...raw.period,bucketMinutes}},query).period.bucketMinutes,bucketMinutes);
+  }
+  assert.throws(() => gym.normalizeResponse({...raw,period:{...raw.period,bucketMinutes:10,predictionMinutes:10}},query));
+});
+
+test('the chart and arrows keep quarter hours distinct across the ten-minute transition', () => {
+  const request={...query,date:'2027-01-01'};
+  const recorded=[-46,-44,-17,-2,1,19,21,39,41,57].map((m,people)=>({at:iso(cutover+m*minute),people}));
+  const data=tenMinuteData(request,recorded), now=cutover+2*hour;
+  const slots=[-60,-45,-30,-15,0,10,20,30,40,50].map(m=>cutover+m*minute);
+  assert.equal(gym.seriesSegments(data.recorded,10).length,1);
+  for (const [i,slot] of slots.entries()) {
+    for (const select of [slot, (slots[i+1]??cutover+hour)-1]) {
+      const item=gym.inspectionAt(data,select,now);
+      assert.equal(item.at,Date.parse(recorded[i].at));
+      assert.equal(item.people,i);
+      assert.equal(item.bucket,slot);
+    }
+    if (i>0) assert.equal(gym.adjacentBucket(slot,-1,now,step),slots[i-1]);
+    if (i<slots.length-1) assert.equal(gym.adjacentBucket(slot,1,now,step),slots[i+1]);
+  }
+  for (const i of [1,3,4,6]) {
+    const incomplete=tenMinuteData(request,recorded.filter((_,n)=>i!==n));
+    assert.equal(gym.seriesSegments(incomplete.recorded,10).length,2);
+    assert.equal(gym.inspectionAt(incomplete,slots[i],now).kind,'gap');
+  }
+});
+
+test('a ten-minute recorded slot leads to hourly forecasts and arrows return to the active slot', () => {
+  const request={...query,date:'2027-01-01'};
+  const data=tenMinuteData(request,[{at:iso(cutover+24*minute),people:0}],
+    [{at:iso(cutover+hour),people:31},{at:iso(cutover+2*hour),people:42}]);
+  const now=cutover+28*minute;
+  assert.equal(gym.inspectionAt(data,cutover+22*minute,now).people,0);
+  assert.equal(gym.inspectionAt(data,cutover+35*minute,now).kind,'gap');
+  assert.equal(gym.inspectionAt(data,cutover+119*minute,now).people,31);
+  assert.equal(gym.adjacentBucket(cutover+20*minute,1,now,step),cutover+hour);
+  assert.equal(gym.adjacentBucket(cutover+hour,1,now,step),cutover+2*hour);
+  assert.equal(gym.adjacentBucket(cutover+hour,-1,now,step),cutover+20*minute);
+  assert.equal(gym.adjacentBucket(cutover,-1,cutover-minute,step),cutover-15*minute);
+});
+
+test('spring and autumn London weeks retain every real ten-minute interval', () => {
+  for(const [date,n] of [['2027-03-28',1002],['2027-10-31',1014]]) {
+    const request={...query,date,view:'week'};
+    const p=gym.periodFor(request.view,request.date);
+    const recorded=Array.from({length:n},(_,i)=>({at:iso(p.start+step*i+minute),people:i}));
+    const data=tenMinuteData(request,recorded);
+    assert.equal(data.recorded.length,n);
+    assert.equal(gym.seriesSegments(data.recorded,10).length,1);
+    assert.equal(gym.inspectionAt(data,p.end,p.end).people,n-1);
+    if (n===1014) {
+      const first=Date.parse('2027-10-31T00:00:00Z');
+      assert.equal(gym.inspectionAt(data,first+hour,p.end).people-gym.inspectionAt(data,first,p.end).people,6);
+      assert.notEqual(gym.formatTime(first),gym.formatTime(first+hour));
+    }
+  }
 });
