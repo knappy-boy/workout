@@ -224,6 +224,46 @@
     const end = session.end == null ? null : Dates.asDate(session.end).getTime();
     return Number.isFinite(start) && start <= now && (end === null || Number.isFinite(end) && end >= start && end <= now);
   }
+  function routineLabel(session, templates) {
+    return routineKey(session) === 'freestyle' ? 'Freestyle'
+      : session.templateName?.trim() || templates[session.templateId]?.name || 'Unnamed routine';
+  }
+
+  // The logger shows the best single set ever completed in this mode. Monthly
+  // highlights separately measure improvement at a particular rep count.
+  function bestScore(set, exercise) {
+    if (exercise.type === 'cardio') {
+      const distance = number(set.dist), minutes = number(set.time);
+      if (distance > 0) return [distance, minutes > 0 ? -minutes : -Infinity];
+      return minutes > 0 ? [0, minutes] : null;
+    }
+    const mode = Load.resolveSetMode(set, exercise), reps = number(set.r);
+    if (mode !== Load.resolveMode(exercise) || !Number.isSafeInteger(reps) || reps <= 0) return null;
+    if (mode === 'bodyweight') return [reps, 0];
+    const weight = number(set.w);
+    if (weight === null || (weight === 0 && mode !== 'assisted')) return null;
+    return [mode === 'assisted' ? -weight : weight, reps];
+  }
+  function exerciseBest(exId, exercise, sessions, context = null, templates = {}, now = Date.now()) {
+    let best = null, bestRank;
+    for (const session of sessions || []) {
+      const sets = session?.entries?.[exId];
+      if (!Array.isArray(sets) || !completedSession(session, context, now)) continue;
+      const stamp = Dates.asDate(session.start).getTime();
+      for (const set of sets) {
+        if (!set || set.completed === false) continue;
+        const rank = bestScore(set, exercise);
+        if (!rank) continue;
+        // Compare unrounded loads. Keep the first date on which a tied PB was achieved.
+        if (!best || rank[0] > bestRank[0] || (rank[0] === bestRank[0] &&
+          (rank[1] > bestRank[1] || (rank[1] === bestRank[1] && stamp < bestRank[2])))) {
+          bestRank = [...rank, stamp];
+          best = { set, date: session.start, routine: routineLabel(session, templates) };
+        }
+      }
+    }
+    return best;
+  }
   function routineHistory(exId, exercise, sessions, context = null, templates = {}, now = Date.now()) {
     const groups = new Map();
     for (const session of sessions || []) {
@@ -239,7 +279,7 @@
       const previous = groups.get(key);
       if (previous && Dates.asDate(previous.date).getTime() >= start) continue;
       groups.set(key, {key, session, sets, date: session.start, sameRoutine: sameRoutine(session, context),
-        routine: key === 'freestyle' ? 'Freestyle' : session.templateName?.trim() || templates[session.templateId]?.name || 'Unnamed routine'});
+        routine: routineLabel(session, templates)});
     }
     return [...groups.values()].sort((a, b) => Dates.asDate(b.date).getTime() - Dates.asDate(a.date).getTime());
   }
@@ -271,5 +311,5 @@
     if (unchanged && input.originalSourceId) result.sourceId = input.originalSourceId;
     return result;
   }
-  return { displayWeight, rowsFromSets, rowsForCopy, hasExerciseWork, planExerciseSwap, nextRow, createScrollLock, parseRows, unchangedDraft, actualSets, findLast, routineHistory, historySetText, formatStrengthSet, estimatedSetText, parseBodyweightInput };
+  return { displayWeight, rowsFromSets, rowsForCopy, hasExerciseWork, planExerciseSwap, nextRow, createScrollLock, parseRows, unchangedDraft, actualSets, findLast, routineHistory, exerciseBest, historySetText, formatStrengthSet, estimatedSetText, parseBodyweightInput };
 });

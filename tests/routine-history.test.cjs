@@ -79,3 +79,49 @@ test('Copy Last leaves unknown loads unfilled without losing genuine zeros, mode
   const cardio = log.rowsForCopy({type:'cardio'},[{time:30,dist:null},{time:0,dist:5}], 'kg');
   assert.deepEqual(cardio, [{a:'30',b:''},{a:'0',b:'5'}]);
 });
+
+const best=(rows,mode='external')=>log.exerciseBest('pullup',
+  mode==='cardio'?{type:'cardio',cardioMetric:'km'}:{type:'strength',loadType:mode},
+  rows,{id:'active'},{a:{name:'Upper A'}},now);
+const sets=(id,day,...values)=>session(id,day,{entries:{pullup:values}});
+test('all-time best sees past the last session in each routine and compares reps at equal weights',()=>{
+ const before=sets('first','05',{w:70,r:6},{w:70,r:7},{w:65,r:15});
+ before.templateId='a';
+ const records=[sets('free','24',{w:70,r:5}),session('recent','19',{templateId:'a',entries:{pullup:[{w:60,r:3}]}}),before];
+ const original=JSON.stringify(records);
+ assert.deepEqual(best(records),{routine:'Upper A',date:before.start,set:{w:70,r:7}});
+ assert.equal(history(records).length,2);
+ assert.equal(JSON.stringify(records),original);
+});
+test('exclude future, reversed, active, other exercises, unknown loads and unfinished sets',()=>{
+ assert.equal(best([sets('active','22',{w:100,r:5}),sets('planned','18',{w:120,r:10,completed:false}),
+  sets('unknown','10',{w:null,r:5},{w:0,r:9},{w:-5,r:10},{w:'10kg',r:5},{w:80,r:0},{w:40,r:1.5}),
+  session('bad','05',{end:'bad',entries:{pullup:[{w:130,r:5}]} }),
+  session('reverse','07',{end:'2026-12-04',entries:{pullup:[{w:135,r:5}]}}),
+  session('future','31',{end:'2099-02-03',entries:{pullup:[{w:115,r:5}]}}),
+  session('unrelated','04',{entries:{dips:[{w:122,r:5}]}})]),null);
+});
+test('PB separates load modes, least assistance, most unassisted reps, and added weight',()=>{
+ const data=[sets('free','12',{w:50,r:5},{w:30,r:30,loadType:'assisted'},{w:5,r:4,loadType:'assisted'},
+  {w:5,r:6,loadType:'assisted'},{r:23,loadType:'bodyweight'},{r:4,loadType:'bodyweight'},
+  {w:18,r:6,loadType:'weighted'},{w:28,r:3,loadType:'weighted'})];
+ assert.equal(best(data).set.w,50);
+ assert.deepEqual(best(data,'assisted').set,{w:5,r:6,loadType:'assisted'});
+ assert.equal(best(data,'weighted').set.w,28);
+ assert.equal(best(data,'bodyweight').set.r,23);
+ assert.equal(best(data,'bodyweight').routine,'Freestyle');
+ assert.equal(best([sets('a','22',{w:0,r:8,loadType:'assisted'})],'assisted').set.w,0);
+ assert.equal(best([sets('a','22',{w:50,r:3,loadType:'assisted'})]),null);
+});
+test('first matching date wins a tied PB even in unsorted history, using exact stored kg before conversion',()=>{
+ const old=session('old','01',{start:'2026-08-11',end:null,templateName:'Push',entries:{pullup:[{w:'70.001',r:'6'}]}});
+ const rows=[sets('new','10',{w:'70.001',r:6},{w:70,r:10}),old];
+ assert.equal(best(rows).date,'2026-08-11');
+ assert.equal(best(rows.reverse()).routine,'Push');
+ assert.equal(log.historySetText(best(rows).set,{type:'strength'},'lbs'),'154.3lbs × 6');
+});
+test('cardio compares longest distances then shorter positive times, falling back to longest duration',()=>{
+ const rows=[sets('cardio','04',{dist:5,time:25},{dist:5,time:0},{dist:5,time:23},{dist:3,time:12},{dist:0,time:120})];
+ assert.deepEqual(best(rows,'cardio').set,{dist:5,time:23});
+ assert.equal(best([sets('time','07',{dist:0,time:22},{time:'40'})],'cardio').set.time,'40');
+});

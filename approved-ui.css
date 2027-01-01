@@ -20,6 +20,15 @@
 .logger-routine-history h2{flex:1;min-width:0;font-size:1.15rem;line-height:1.35;overflow-wrap:anywhere}
 #btnCloseLogExerciseHistory{display:grid;place-items:center;flex:none;width:44px;height:44px;padding:0;border:2px solid var(--black);border-radius:10px;font-size:27px;background:var(--white);color:var(--black);cursor:pointer}
 .logger-history-help{margin:16px 18px;font-size:.85rem;line-height:1.5;color:#595959}
+#loggerBest{margin:0 18px;padding:15px 0 14px;border-bottom:1px solid color-mix(in srgb,var(--black) 22%,transparent);overflow-wrap:anywhere}
+.logger-best-row{display:flex;align-items:center;justify-content:space-between;gap:5px 12px;flex-wrap:wrap}
+#loggerBestTitle{display:flex;align-items:center;gap:7px;font-size:.9rem;line-height:1.4}
+#loggerBestTitle svg{width:22px;height:22px;flex:none;fill:none;stroke:var(--red);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#loggerBestSet{font-size:1.2rem;font-weight:900;line-height:1.3;font-variant-numeric:tabular-nums}
+.logger-best-meta{margin:5px 0 0;font-size:.83rem;line-height:1.5;color:#595959}
+.logger-best-meta time{white-space:nowrap}
+.theme-dark .logger-best-meta{color:#bbb}
+.theme-purple .logger-best-meta{color:var(--purple-muted)}
 #logExerciseHistoryList{padding:0 18px 18px}
 .logger-routine-record{padding:14px;margin:0 0 14px;border:1px solid #aaa;border-radius:13px;background:var(--gray)}
 .logger-routine-record h3{font-size:.95rem;line-height:1.4;overflow-wrap:anywhere}
