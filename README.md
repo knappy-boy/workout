@@ -134,8 +134,8 @@ running on the same Pages origin can access its storage. Keep other projects
 on that origin trusted too. Codes, tokens, secrets and real counts do not
 belong in source control, URLs, workout backups, CSV files or offline caches.
 
-The chart uses London time. The solid line shows recorded hourly observations
-and the dashed line shows available predictions. Missing samples create gaps.
+The chart uses London time. The solid line shows recorded quarter-hour observations
+and the dashed line shows hourly predictions. Missing samples create gaps.
 Drag to inspect or use the arrow keys, Home, End and Escape. A data table is
 available to screen readers.
 
@@ -144,20 +144,23 @@ unapproved request must return 401 and a paired browser must be able to read
 both gyms. Test single use, expiry and revocation. These client files do not
 enable collection schedules or change Site access.
 
-### Hourly collection
+### Quarter-hour collection
 
-GitHub Actions gives the private collector three opportunities per hour at
-minutes 07, 24 and 41. GitHub can delay or drop scheduled runs. A transient
-failure gets one retry with a fresh job identity if enough time remains in the
-hour. Repeated attempts skip gyms with a stored reading. A visit can also fill
-a missing hour. The chart keeps the first valid observation at its actual time.
-No runner receives membership details or attendance figures.
+GitHub Actions checks at minutes 04, 19, 34 and 49. A second opportunity at
+11, 26, 41 and 56 covers late and missed runs. A transient failure can retry
+once within the same quarter with a fresh job identity. The private collector
+skips gyms with an observation already saved for that quarter. An approved app
+visit can fill missing readings for both gyms. The server keeps the first valid
+observation at its actual time. No runner receives membership details or counts.
 
-The private attendance Site's **Hourly history** section reports saved hours
-for each gym and the most recent GitHub check. A successful run only confirms
-that hour. To recover a missing current hour, run **Collect attendance** on
-main under Actions, then verify both entries privately. Earlier gaps remain
-empty. Keep the owner Site private and the old AI collection task paused.
+The owner Site's **15-minute history** section reports current coverage and
+how many of the last 24 completed hours have all four readings for each gym.
+GitHub can delay or drop jobs. To recover the current quarter, run **Collect
+attendance** on main, then confirm both observations privately. Past gaps
+stay empty. Keep the owner Site private and the old AI collector paused.
 
-Run `python3 .github/tests/collector.py` to test the workflow offline with
-simulated transport failures and no credentials.
+Older clients receive hourly series. Current charts request 15-minute history.
+Predictions use hourly medians across comparable weeks. Four observations
+in one hour count as one week of evidence, never four.
+
+Run `python3 .github/tests/collector.py` to test the workflow offline.

@@ -86,8 +86,18 @@ class CollectorTests(unittest.TestCase):
             with self.subTest(status=failure):
                 self.exercise([failure], success=False)
 
-    def test_no_late_retry_across_hours(self):
-        self.exercise([502], minute=59, success=False)
+    def test_no_late_retry_across_quarters(self):
+        for minute in (14, 29, 44, 59):
+            with self.subTest(minute=minute):
+                self.exercise([502], minute=minute, success=False)
+
+    def test_both_checks_in_every_quarter_can_retry(self):
+        import re
+        crons = re.findall(r"^    - cron: '([0-9,]+) [*] [*] [*] [*]'", text, re.MULTILINE)
+        minutes = sorted(int(n) for cron in crons for n in cron.split(','))
+        self.assertEqual(minutes, [4, 11, 19, 26, 34, 41, 49, 56])
+        for minute in minutes:
+            self.exercise([502, 200], minute=minute, retries=1)
 
 
 if __name__ == '__main__':
