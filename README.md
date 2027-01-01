@@ -143,3 +143,21 @@ Before releasing, verify the protected gateway from the Pages origin. An
 unapproved request must return 401 and a paired browser must be able to read
 both gyms. Test single use, expiry and revocation. These client files do not
 enable collection schedules or change Site access.
+
+### Hourly collection
+
+GitHub Actions gives the private collector three opportunities per hour at
+minutes 07, 24 and 41. GitHub can delay or drop scheduled runs. A transient
+failure gets one retry with a fresh job identity if enough time remains in the
+hour. Repeated attempts skip gyms with a stored reading. A visit can also fill
+a missing hour. The chart keeps the first valid observation at its actual time.
+No runner receives membership details or attendance figures.
+
+The private attendance Site's **Hourly history** section reports saved hours
+for each gym and the most recent GitHub check. A successful run only confirms
+that hour. To recover a missing current hour, run **Collect attendance** on
+main under Actions, then verify both entries privately. Earlier gaps remain
+empty. Keep the owner Site private and the old AI collection task paused.
+
+Run `python3 .github/tests/collector.py` to test the workflow offline with
+simulated transport failures and no credentials.
