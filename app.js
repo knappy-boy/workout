@@ -1728,8 +1728,23 @@ function openLogExerciseHistory(exercise, items) {
   $("#logExerciseHistoryTitle").textContent = exercise.name;
   const best = LiftLogLogging.exerciseBest(CURRENT_LOG_EX, exercise, DB.sessions, ACTIVE_SESSION, DB.templates);
   $("#loggerBest").hidden = !best;
+  const bestSets = $("#loggerBestSets");
+  bestSets.replaceChildren();
+  bestSets.hidden = !best || exercise.type === 'cardio';
   if (best) {
-    $("#loggerBestSet").textContent = LiftLogLogging.historySetText(best.set, exercise, CURRENT_LOG_UNIT);
+    $("#loggerBestSummary").textContent = bestSets.hidden
+      ? LiftLogLogging.historySetText(best.set, exercise, CURRENT_LOG_UNIT)
+      : best.sets.length + (best.sets.length === 1 ? ' set' : ' sets');
+    if (!bestSets.hidden) best.sets.forEach((set, index) => {
+      const item = document.createElement('li');
+      item.className = 'logger-previous-set';
+      if (set === best.set) item.classList.add('logger-record-set');
+      const label = document.createElement('span');
+      label.className = 'logger-sr-only';
+      label.textContent = `Set ${index + 1}${set === best.set ? ', personal best' : ''}, `;
+      item.append(label, LiftLogLogging.historySetText(set, exercise, CURRENT_LOG_UNIT));
+      bestSets.append(item);
+    });
     $("#loggerBestRoutine").textContent = best.routine;
     const date = $("#loggerBestDate");
     date.dateTime = best.date;

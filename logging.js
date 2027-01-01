@@ -229,8 +229,8 @@
       : session.templateName?.trim() || templates[session.templateId]?.name || 'Unnamed routine';
   }
 
-  // The logger shows the best single set ever completed in this mode. Monthly
-  // highlights separately measure improvement at a particular rep count.
+  // Rank the record in the current mode. Its workout can also contain sets
+  // in other modes, which keep their own recorded labels in the history.
   function bestScore(set, exercise) {
     if (exercise.type === 'cardio') {
       const distance = number(set.dist), minutes = number(set.time);
@@ -244,8 +244,17 @@
     if (weight === null || (weight === 0 && mode !== 'assisted')) return null;
     return [mode === 'assisted' ? -weight : weight, reps];
   }
+  function historySets(exercise, sets) {
+    if (!Array.isArray(sets)) return [];
+    return sets.filter(set => {
+      if (!set || set.completed === false) return false;
+      if (exercise.type === 'cardio') return number(set.time) > 0 || number(set.dist) > 0;
+      const reps = number(set.r);
+      return Number.isSafeInteger(reps) && reps > 0;
+    });
+  }
   function exerciseBest(exId, exercise, sessions, context = null, templates = {}, now = Date.now()) {
-    let best = null, bestRank;
+    let best = null, bestRank, winningSets;
     for (const session of sessions || []) {
       const sets = session?.entries?.[exId];
       if (!Array.isArray(sets) || !completedSession(session, context, now)) continue;
@@ -258,22 +267,19 @@
         if (!best || rank[0] > bestRank[0] || (rank[0] === bestRank[0] &&
           (rank[1] > bestRank[1] || (rank[1] === bestRank[1] && stamp < bestRank[2])))) {
           bestRank = [...rank, stamp];
+          winningSets = sets;
           best = { set, date: session.start, routine: routineLabel(session, templates) };
         }
       }
     }
-    return best;
+    return best && { ...best, sets: historySets(exercise, winningSets) };
   }
   function routineHistory(exId, exercise, sessions, context = null, templates = {}, now = Date.now()) {
     const groups = new Map();
     for (const session of sessions || []) {
       if (!completedSession(session, context, now)) continue;
       const start = Dates.asDate(session.start).getTime();
-      const sets = (session.entries?.[exId] || []).filter(set => {
-        if (!set || set.completed === false) return false;
-        if (exercise.type === 'cardio') return number(set.time) > 0 || number(set.dist) > 0;
-        const reps = number(set.r); return reps !== null && Number.isInteger(reps) && reps > 0;
-      });
+      const sets = historySets(exercise, session.entries?.[exId]);
       if (!sets.length) continue;
       const key = routineKey(session);
       const previous = groups.get(key);

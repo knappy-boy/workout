@@ -89,9 +89,27 @@ test('all-time best sees past the last session in each routine and compares reps
  before.templateId='a';
  const records=[sets('free','24',{w:70,r:5}),session('recent','19',{templateId:'a',entries:{pullup:[{w:60,r:3}]}}),before];
  const original=JSON.stringify(records);
- assert.deepEqual(best(records),{routine:'Upper A',date:before.start,set:{w:70,r:7}});
+ assert.deepEqual(best(records),{routine:'Upper A',date:before.start,set:{w:70,r:7},sets:before.entries.pullup});
  assert.equal(history(records).length,2);
  assert.equal(JSON.stringify(records),original);
+});
+test('the record includes completed sets from that workout in order, with the best set identified',()=>{
+ const lift=sets('best','10',{w:40,r:10},{w:80,r:6},{w:75,r:7},{w:90,r:4,completed:false},
+   {w:70,r:''},{w:75,r:0},{w:55,r:2.5},null);
+ const alt=sets('different','11',{w:75,r:10},{w:75,r:8},{w:75,r:6},{w:75,r:5});
+ const record=best([alt,lift]);
+ assert.deepEqual(record.sets,[{w:40,r:10},{w:80,r:6},{w:75,r:7}]);
+ assert.equal(record.set,record.sets[1]);
+ assert.deepEqual(best([lift,alt]),record);
+});
+test('a tied record keeps one session, even on the same date, and mixed loads retain their labels',()=>{
+ const late=sets('late','12',{w:70,r:8},{w:60,r:9});
+ const early=sets('early','12',{r:5,loadType:'bodyweight'},{w:70,r:8},{w:20,r:10,loadType:'assisted'});
+ early.start='2026-12-12T09:00:00Z';
+ const record=best([late,early]);
+ assert.equal(record.date,early.start);
+ assert.deepEqual(record.sets.map(s=>log.historySetText(s,ex,'kg')),['Bodyweight × 5','70kg × 8','20kg assistance × 10']);
+ assert.deepEqual(best([sets('one','01',{w:60,r:9})]).sets,[{w:60,r:9}]);
 });
 test('exclude future, reversed, active, other exercises, unknown loads and unfinished sets',()=>{
  assert.equal(best([sets('active','22',{w:100,r:5}),sets('planned','18',{w:120,r:10,completed:false}),
