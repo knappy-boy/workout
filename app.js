@@ -1726,6 +1726,15 @@ function openLogExerciseHistory(exercise, items) {
   logHistoryScroll = $("#logModal .drawer-body").scrollTop;
   launcher?.focus({preventScroll: true});
   $("#logExerciseHistoryTitle").textContent = exercise.name;
+  const best = LiftLogLogging.exerciseBest(CURRENT_LOG_EX, exercise, DB.sessions, ACTIVE_SESSION, DB.templates);
+  $("#loggerBest").hidden = !best;
+  if (best) {
+    $("#loggerBestSet").textContent = LiftLogLogging.historySetText(best.set, exercise, CURRENT_LOG_UNIT);
+    $("#loggerBestRoutine").textContent = best.routine;
+    const date = $("#loggerBestDate");
+    date.dateTime = best.date;
+    date.textContent = LiftLogDates.asDate(best.date).toLocaleDateString('en-GB', {day:'numeric', month:'short', year:'numeric'});
+  }
   $("#logExerciseHistoryList").innerHTML = items.map(item => {
     const date = LiftLogDates.asDate(item.date);
     const label = date.toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: 'numeric'});
@@ -1733,6 +1742,7 @@ function openLogExerciseHistory(exercise, items) {
     return `<section class="logger-routine-record"><h3>${escapeHTML(item.routine)}</h3><time datetime="${escapeHTML(item.date)}">${escapeHTML(label)} · ${escapeHTML(clock)}</time><div class="logger-previous-sets">${item.sets.map((set, index) => `<span class="logger-previous-set" aria-label="Set ${index + 1}">${escapeHTML(LiftLogLogging.historySetText(set, exercise, CURRENT_LOG_UNIT))}</span>`).join('')}</div></section>`;
   }).join('');
   dialog.showModal();
+  dialog.scrollTop = 0;
   $("#logExerciseHistoryTitle").focus({preventScroll: true});
 }
 $("#logExerciseHistoryDialog").addEventListener('keydown', event => {
